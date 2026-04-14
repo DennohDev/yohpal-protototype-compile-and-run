@@ -1,0 +1,8 @@
+{
+  "name": "yohpal-prototype-root",
+  "version": "1.0.0",
+  "description": "Root management for YohPal prototype",
+  "dependencies": {
+    "jsonwebtoken": "^9.0.0"
+  }
+}

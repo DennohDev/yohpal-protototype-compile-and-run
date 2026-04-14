@@ -1,0 +1,35 @@
+version: "3.9"
+
+services:
+  mediasoup:
+    build:
+      context: ./mediasoup
+    env_file:
+      - ./.env
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:3000:3000"
+      - "0.0.0.0:3001:3001"
+      - "0.0.0.0:20000-20050:20000-20050/udp"
+    volumes:
+      - ./mediasoup/src:/app/src
+      - ./test-client:/app/test-client:ro
+
+  turn:
+    image: coturn/coturn:4.6.2
+    network_mode: host
+    restart: unless-stopped
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    volumes:
+      - ./turn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:9443:443"
+      - "0.0.0.0:9000:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./test-client:/usr/share/nginx/html/test-client:ro

@@ -1,0 +1,63 @@
+# Security & Environment
+.env
+.env.*
+certs/*.key
+certs/*.crt
+certs/*.pem
+!certs/localhost.crt # Keep these if they are just for local prototype use
+!certs/localhost.key
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+
+# Android
+**/*.iml
+**/*.jks
+**/*.keystore
+android/local.properties
+android/key.properties
+android/.gradle/
+android/app/build.gradle.kts_original # Backup files
+**/captures/
+
+# iOS / macOS
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Pods/
+macos/Flutter/Generated.xcconfig
+macos/Flutter/ephemeral/
+**/*.mode1v3
+**/*.mode2v3
+**/*.moved-aside
+**/*.pbxuser
+**/*.perspectivev3
+**/*.xcworkspace/
+
+# Web
+**/doc/api/
+**/web/stacktrace.js
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*.tmp
+*.bak
+
+# System Files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>YohPal Local Test Client</title></head>
+<body>
+  <h1>YohPal Local Test Client</h1>
+  <input id="server" style="width: 300px;" />
+  <script>
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    document.getElementById('server').value = `${protocol}//${window.location.host}/ws`;
+  </script>
+  <input id="roomId" value="room1" />
+  <select id="role"><option value="broadcaster">broadcaster</option><option value="viewer">viewer</option></select>
+  <textarea id="token" rows="4" placeholder="JWT token"></textarea>
+  <button id="connect">Connect</button>
+  <button id="localMedia">Get Camera</button>
+  <pre id="log"></pre>
+  <video id="video" autoplay playsinline muted style="width:640px;max-width:100%;background:#111"></video>
+  <script>
+    const log=(...a)=>document.getElementById('log').textContent+=a.join(' ')+'\n';
+    let ws;
+    document.getElementById('connect').onclick=()=>{
+      ws=new WebSocket(document.getElementById('server').value);
+      const requestId = Math.random().toString(36).substring(2);
+      ws.onopen=()=>ws.send(JSON.stringify({action:'joinRoom',requestId,data:{roomId:document.getElementById('roomId').value,role:document.getElementById('role').value,token:document.getElementById('token').value}}));
+      ws.onmessage=(ev)=>log('WS',ev.data);
+      ws.onclose=()=>log('socket closed');
+    };
+    document.getElementById('localMedia').onclick=async()=>{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:true});
+      document.getElementById('video').srcObject=stream;
+      log('local media ready');
+    };
+  </script>
+</body>
+</html>
