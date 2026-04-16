@@ -12,10 +12,10 @@ class BroadcasterScreen extends StatefulWidget {
 }
 
 class _BroadcasterScreenState extends State<BroadcasterScreen> {
-  final _server = TextEditingController(text: 'ws://macs-macbook-pro.local:9000/ws');
+  final _server = TextEditingController(text: 'ws://192.168.1.106:9000/ws');
   final _roomId = TextEditingController(text: 'room1');
   final _token = TextEditingController();
-  final _lanIp = TextEditingController(text: 'macs-macbook-pro.local');
+  final _lanIp = TextEditingController(text: '192.168.1.106');
   final _turnUser = TextEditingController(text: 'localuser');
   final _turnPass = TextEditingController(text: 'localpass');
 

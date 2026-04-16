@@ -26,7 +26,12 @@ app.listen(config.apiPort, () => console.log(`API on ${config.apiPort}`));
 
 const workers = [];
 for (let i = 0; i < config.numWorkers; i++) {
-  const worker = await mediasoup.createWorker({ rtcMinPort: config.rtcMinPort, rtcMaxPort: config.rtcMaxPort, logLevel: "warn" });
+  const worker = await mediasoup.createWorker({
+    rtcMinPort: config.rtcMinPort,
+    rtcMaxPort: config.rtcMaxPort,
+    logLevel: "debug",
+    logTags: ["info", "ice", "dtls", "rtp", "srtp", "rtcp"]
+  });
   workers.push(worker);
 }
 
@@ -80,6 +85,7 @@ wss.on("connection", (ws) => {
 
       if (action === "joinRoom") {
         const { roomId, role, token } = data || {};
+        console.log(`[joinRoom] peerId:${state.peerId} roomId:${roomId} role:${role}`);
         jwt.verify(token, config.jwtSecret);
         const room = await getOrCreateRoom(roomId);
         state.roomId = roomId;
@@ -98,6 +104,7 @@ wss.on("connection", (ws) => {
       }
 
       if (action === "createTransport") {
+        console.log(`[createTransport] peerId:${state.peerId} direction:${data.direction}`);
         const transport = await createWebRtcTransport(room.router);
         state.transports.set(transport.id, transport);
         return reply(ws, "transportCreated", requestId, {
@@ -109,12 +116,15 @@ wss.on("connection", (ws) => {
       }
 
       if (action === "connectTransport") {
+        console.log(`[connectTransport] peerId:${state.peerId} transportId:${data.transportId}`);
         const transport = state.transports.get(data.transportId);
+        if (!transport) return reply(ws, "error", requestId, { message: "Transport not found - Session may have reset" });
         await transport.connect({ dtlsParameters: data.dtlsParameters });
         return reply(ws, "transportConnected", requestId, { transportId: transport.id });
       }
 
       if (action === "produce") {
+        console.log(`[produce] peerId:${state.peerId} kind:${data.kind}`);
         const transport = state.transports.get(data.transportId);
         const producer = await transport.produce({ kind: data.kind, rtpParameters: data.rtpParameters, appData: { peerId: state.peerId } });
         state.producers.set(producer.id, producer);
@@ -124,6 +134,7 @@ wss.on("connection", (ws) => {
       }
 
       if (action === "consume") {
+        console.log(`[consume] peerId:${state.peerId} producerId:${data.producerId}`);
         const transport = state.transports.get(data.transportId);
         const producer = room.producers.get(data.producerId);
         if (!producer) return reply(ws, "error", requestId, { message: "Producer not found" });
@@ -153,6 +164,7 @@ wss.on("connection", (ws) => {
 
       reply(ws, "error", requestId, { message: `Unknown action: ${action}` });
     } catch (err) {
+      console.error(`[ERROR] peerId:${state.peerId} action:${msg?.action} error:${err.message}`);
       try {
         ws.send(JSON.stringify({ action: "error", requestId: null, data: { message: err.message || "unknown error" } }));
       } catch {}
@@ -160,6 +172,7 @@ wss.on("connection", (ws) => {
   });
 
   ws.on("close", () => {
+    console.log(`[socket closed] peerId:${state.peerId} roomId:${state.roomId}`);
     const room = rooms.get(state.roomId);
     if (!room) return;
 
