@@ -4,5 +4,8 @@
   "description": "Root management for YohPal prototype",
   "dependencies": {
     "jsonwebtoken": "^9.0.0"
+  },
+  "scripts": {
+    "token": "node mediasoup/scripts/generate-token.js"
   }
 }

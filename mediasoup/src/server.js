@@ -6,10 +6,26 @@ import * as mediasoup from "mediasoup";
 import os from "node:os";
 
 const app = express();
+
+function getLocalIp() {
+  const ifaces = os.networkInterfaces();
+  for (const name of Object.keys(ifaces)) {
+    for (const iface of ifaces[name]) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        return iface.address;
+      }
+    }
+  }
+  return '127.0.0.1';
+}
+
+const LOCAL_IP = getLocalIp();
+console.log(`[Config] Automatically detected LAN IP: ${LOCAL_IP}`);
 const config = {
   apiPort: Number(process.env.API_PORT || 3000),
   wsPort: Number(process.env.WS_PORT || 3001),
-  announcedIp: process.env.ANNOUNCED_IP || "127.0.0.1",
+  // Use the automatically detected IP for WebRTC candidates.
+  announcedIp: LOCAL_IP,
   jwtSecret: process.env.JWT_SECRET || "change-me-local-secret",
   rtcMinPort: Number(process.env.RTC_MIN_PORT || 10000),
   rtcMaxPort: Number(process.env.RTC_MAX_PORT || 10100),
@@ -53,7 +69,10 @@ async function createWebRtcTransport(router) {
     listenIps: [{ ip: "0.0.0.0", announcedIp: config.announcedIp }],
     enableUdp: true,
     enableTcp: true,
-    preferUdp: true
+    preferUdp: true,
+    enableSctp: true,
+    initialAvailableOutgoingBitrate: 1000000,
+    maxSctpMessageSize: 262144
   });
 }
 
@@ -111,12 +130,13 @@ wss.on("connection", (ws) => {
           id: transport.id,
           iceParameters: transport.iceParameters,
           iceCandidates: transport.iceCandidates,
-          dtlsParameters: transport.dtlsParameters
+          dtlsParameters: transport.dtlsParameters,
+          sctpParameters: transport.sctpParameters
         });
       }
 
       if (action === "connectTransport") {
-        console.log(`[connectTransport] peerId:${state.peerId} transportId:${data.transportId}`);
+        console.log(`[connectTransport] peerId:${state.peerId} transportId:${data.transportId} dtlsFingerprint:${data.dtlsParameters?.fingerprints?.[0]?.value?.slice(-8)}...`);
         const transport = state.transports.get(data.transportId);
         if (!transport) return reply(ws, "error", requestId, { message: "Transport not found - Session may have reset" });
         await transport.connect({ dtlsParameters: data.dtlsParameters });
@@ -152,7 +172,9 @@ wss.on("connection", (ws) => {
       }
 
       if (action === "resumeConsumer") {
+        console.log(`[resumeConsumer] peerId:${state.peerId} consumerId:${data.consumerId}`);
         const consumer = state.consumers.get(data.consumerId);
+        if (!consumer) return reply(ws, "error", requestId, { message: "Consumer not found - Session may have reset" });
         await consumer.resume();
         return reply(ws, "consumerResumed", requestId, { consumerId: consumer.id });
       }

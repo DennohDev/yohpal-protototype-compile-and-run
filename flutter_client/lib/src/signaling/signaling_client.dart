@@ -18,6 +18,7 @@ class SignalingClient {
   SignalingClient(this.uri);
 
   Stream<SignalMessage> get events => _events.stream;
+  bool get isConnected => _channel != null;
 
   void connect() {
     _channel = WebSocketChannel.connect(uri);
