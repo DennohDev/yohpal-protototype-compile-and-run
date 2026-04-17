@@ -1,0 +1,109 @@
+import type { 
+  Router, 
+  WebRtcServer, 
+  AudioLevelObserver, 
+  ActiveSpeakerObserver,
+  Producer
+} from 'mediasoup/types';
+import { Peer } from './Peer.js';
+
+export class Room {
+  public id: string;
+  public router: Router;
+  public webRtcServer: WebRtcServer;
+  public peers: Map<string, Peer> = new Map();
+  
+  private audioLevelObserver: AudioLevelObserver;
+  private activeSpeakerObserver: ActiveSpeakerObserver;
+  
+  public static async create(roomId: string, router: Router, webRtcServer: WebRtcServer): Promise<Room> {
+    const audioLevelObserver = await router.createAudioLevelObserver({
+      maxEntries: 10,
+      threshold: -80,
+      interval: 800
+    });
+
+    const activeSpeakerObserver = await router.createActiveSpeakerObserver();
+
+    const room = new Room(roomId, router, webRtcServer, audioLevelObserver, activeSpeakerObserver);
+    
+    room.handleObservers();
+
+    return room;
+  }
+
+  private constructor(
+    roomId: string, 
+    router: Router, 
+    webRtcServer: WebRtcServer,
+    audioLevelObserver: AudioLevelObserver,
+    activeSpeakerObserver: ActiveSpeakerObserver
+  ) {
+    this.id = roomId;
+    this.router = router;
+    this.webRtcServer = webRtcServer;
+    this.audioLevelObserver = audioLevelObserver;
+    this.activeSpeakerObserver = activeSpeakerObserver;
+  }
+
+  private handleObservers() {
+    this.activeSpeakerObserver.on('dominantspeaker', ({ producer }: { producer: Producer }) => {
+      console.log(`[active speaker changed] peerId:${producer.appData.peerId}`);
+      this.broadcast('activeSpeaker', { 
+        peerId: producer.appData.peerId,
+        producerId: producer.id
+      });
+    });
+
+    this.audioLevelObserver.on('volumes', (volumes: { producer: Producer; volume: number }[]) => {
+      // Potentially useful for UI volume indicators
+      const levels = volumes.map(({ producer, volume }) => ({
+        peerId: producer.appData.peerId,
+        volume
+      }));
+      // Only broadcast if there are levels to save bandwidth
+      if (levels.length > 0) {
+        this.broadcast('audioLevels', { levels });
+      }
+    });
+
+    this.audioLevelObserver.on('silence', () => {
+      this.broadcast('activeSpeaker', { peerId: null });
+    });
+  }
+
+  public addPeer(peer: Peer) {
+    this.peers.set(peer.id, peer);
+    peer.state.roomId = this.id;
+  }
+
+  public removePeer(peerId: string) {
+    this.peers.delete(peerId);
+  }
+
+  public getPeer(peerId: string) {
+    return this.peers.get(peerId);
+  }
+
+  public async addProducerToObservers(producer: Producer) {
+    if (producer.kind === 'audio') {
+      await this.audioLevelObserver.addProducer({ producerId: producer.id });
+      await this.activeSpeakerObserver.addProducer({ producerId: producer.id });
+    }
+  }
+
+  public broadcast(action: string, data: any, exceptPeerId?: string) {
+    this.peers.forEach(peer => {
+      if (peer.id === exceptPeerId) return;
+      peer.send(action, null, data);
+    });
+  }
+
+  public close() {
+    this.router.close();
+    this.audioLevelObserver.close();
+    this.activeSpeakerObserver.close();
+    this.peers.forEach(peer => peer.close());
+    this.peers.clear();
+  }
+}

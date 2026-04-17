@@ -1,0 +1,233 @@
+import "dotenv/config";
+import express from "express";
+import jwt from "jsonwebtoken";
+import { WebSocketServer } from "ws";
+import * as mediasoup from "mediasoup";
+import os from "node:os";
+import type { Worker, WebRtcServer, Router, WebRtcTransport, Producer, Consumer } from 'mediasoup/types';
+import { getLocalIp, clone } from './utils.js';
+import { Peer } from './Peer.js';
+import { Room } from './Room.js';
+
+const app = express();
+const LOCAL_IP = getLocalIp();
+
+const config = {
+  apiPort: Number(process.env.API_PORT || 3000),
+  wsPort: Number(process.env.WS_PORT || 3001),
+  announcedIp: LOCAL_IP,
+  jwtSecret: process.env.JWT_SECRET || "change-me-local-secret",
+  rtcMinPort: Number(process.env.RTC_MIN_PORT || 10000),
+  rtcMaxPort: Number(process.env.RTC_MAX_PORT || 10100),
+  numWorkers: Math.max(1, os.cpus().length),
+  mediaCodecs: [
+    { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
+    { kind: "video", mimeType: "video/VP8", clockRate: 90000 },
+    { kind: "video", mimeType: "video/H264", clockRate: 90000, parameters: { "packetization-mode": 1, "profile-level-id": "42e01f", "level-asymmetry-allowed": 1 } }
+  ] as mediasoup.types.RtpCodecCapability[],
+  webRtcServerOptions: {
+    listenInfos: [
+      {
+        protocol: 'udp',
+        ip: '0.0.0.0',
+        announcedAddress: LOCAL_IP,
+        port: 44444,
+      },
+      {
+        protocol: 'tcp',
+        ip: '0.0.0.0',
+        announcedAddress: LOCAL_IP,
+        port: 44444,
+      },
+    ],
+  } as mediasoup.types.WebRtcServerOptions,
+};
+
+app.get("/health", (_req, res) => res.json({ ok: true, announcedIp: config.announcedIp }));
+app.listen(config.apiPort, () => console.log(`API on ${config.apiPort}`));
+
+const workers: { worker: Worker, webRtcServer: WebRtcServer }[] = [];
+
+async function startMediasoup() {
+  for (let i = 0; i < config.numWorkers; i++) {
+    const worker = await mediasoup.createWorker({
+      rtcMinPort: config.rtcMinPort,
+      rtcMaxPort: config.rtcMaxPort,
+      logLevel: "debug",
+      logTags: ["info", "ice", "dtls", "rtp", "srtp", "rtcp"]
+    });
+
+    // Create WebRtcServer for each worker (distributing ports)
+    const webRtcServerOptions = clone(config.webRtcServerOptions);
+    for (const listenInfo of webRtcServerOptions.listenInfos) {
+      listenInfo.port! += i;
+    }
+
+    const webRtcServer = await worker.createWebRtcServer(webRtcServerOptions);
+    workers.push({ worker, webRtcServer });
+  }
+}
+
+await startMediasoup();
+
+const rooms = new Map<string, Room>();
+let nextWorkerIndex = 0;
+
+async function getOrCreateRoom(roomId: string): Promise<Room> {
+  if (rooms.has(roomId)) return rooms.get(roomId)!;
+  
+  const { worker, webRtcServer } = workers[nextWorkerIndex % workers.length];
+  nextWorkerIndex += 1;
+  
+  const router = await worker.createRouter({ mediaCodecs: config.mediaCodecs });
+  const room = await Room.create(roomId, router, webRtcServer);
+  rooms.set(roomId, room);
+  return room;
+}
+
+const wss = new WebSocketServer({ port: config.wsPort });
+
+wss.on("connection", (ws) => {
+  const peerId = Math.random().toString(36).slice(2);
+  const peer = new Peer(peerId, ws);
+
+  ws.on("message", async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+      const { action, requestId, data } = msg;
+
+      if (action === "joinRoom") {
+        const { roomId, role, token } = data || {};
+        console.log(`[joinRoom] peerId:${peer.id} roomId:${roomId} role:${role}`);
+        jwt.verify(token, config.jwtSecret);
+        
+        const room = await getOrCreateRoom(roomId);
+        peer.state.role = role;
+        room.addPeer(peer);
+        
+        peer.send("routerRtpCapabilities", requestId, { rtpCapabilities: room.router.rtpCapabilities });
+        room.broadcast("viewerCount", { roomId, count: room.peers.size });
+        return;
+      }
+
+      const room = rooms.get(peer.state.roomId || "");
+      if (!room) return peer.send("error", requestId, { message: "Room not found" });
+
+      if (action === "listProducers") {
+        const producers = Array.from(room.peers.values()).flatMap(p => p.serializeProducers());
+        return peer.send("producerList", requestId, { producers });
+      }
+
+      if (action === "createTransport") {
+        const transport = await room.router.createWebRtcTransport({
+          webRtcServer: room.webRtcServer,
+          enableUdp: true,
+          enableTcp: true,
+          preferUdp: true,
+          enableSctp: true,
+          initialAvailableOutgoingBitrate: 1000000,
+          appData: { direction: data.direction }
+        });
+        peer.addTransport(transport);
+        return peer.send("transportCreated", requestId, {
+          id: transport.id,
+          iceParameters: transport.iceParameters,
+          iceCandidates: transport.iceCandidates,
+          dtlsParameters: transport.dtlsParameters,
+          sctpParameters: transport.sctpParameters
+        });
+      }
+
+      if (action === "connectTransport") {
+        const transport = peer.getTransport(data.transportId);
+        if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
+        await transport.connect({ dtlsParameters: data.dtlsParameters });
+        return peer.send("transportConnected", requestId, { transportId: transport.id });
+      }
+
+      if (action === "produce") {
+        const transport = peer.getTransport(data.transportId);
+        if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
+        const producer = await transport.produce({ 
+          kind: data.kind, 
+          rtpParameters: data.rtpParameters, 
+          appData: { peerId: peer.id } 
+        });
+        peer.addProducer(producer);
+        
+        // Phase 2: Add producer to observers
+        await room.addProducerToObservers(producer);
+        
+        room.broadcast("newProducer", { 
+          producerId: producer.id, 
+          kind: producer.kind, 
+          peerId: peer.id 
+        }, peer.id);
+        
+        return peer.send("produced", requestId, { producerId: producer.id });
+      }
+
+      if (action === "consume") {
+        const transport = peer.getTransport(data.transportId);
+        if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
+        
+        // Find the producer in the room
+        let targetProducer;
+        for (const p of room.peers.values()) {
+          targetProducer = p.getProducer(data.producerId);
+          if (targetProducer) break;
+        }
+
+        if (!targetProducer) return peer.send("error", requestId, { message: "Producer not found" });
+        
+        if (!room.router.canConsume({ producerId: targetProducer.id, rtpCapabilities: data.rtpCapabilities })) {
+          return peer.send("error", requestId, { message: "Cannot consume producer" });
+        }
+        
+        const consumer = await transport.consume({ 
+          producerId: targetProducer.id, 
+          rtpCapabilities: data.rtpCapabilities, 
+          paused: true 
+        });
+        peer.addConsumer(consumer);
+        
+        return peer.send("consumed", requestId, {
+          consumerId: consumer.id,
+          producerId: targetProducer.id,
+          kind: consumer.kind,
+          rtpParameters: consumer.rtpParameters
+        });
+      }
+
+      if (action === "resumeConsumer") {
+        const consumer = peer.getConsumer(data.consumerId);
+        if (!consumer) return peer.send("error", requestId, { message: "Consumer not found" });
+        await consumer.resume();
+        return peer.send("consumerResumed", requestId, { consumerId: consumer.id });
+      }
+
+      if (action === "leaveRoom") {
+        ws.close();
+        return;
+      }
+
+      peer.send("error", requestId, { message: `Unknown action: ${action}` });
+    } catch (err: any) {
+      console.error(`[ERROR] peerId:${peer.id} action:${msg?.action} error:${err.message}`);
+      peer.send("error", null, { message: err.message || "unknown error" });
+    }
+  });
+
+  ws.on("close", () => {
+    console.log(`[socket closed] peerId:${peer.id} roomId:${peer.state.roomId}`);
+    const room = rooms.get(peer.state.roomId || "");
+    if (room) {
+      room.removePeer(peer.id);
+      room.broadcast("viewerCount", { roomId: room.id, count: room.peers.size });
+    }
+    peer.close();
+  });
+});
+
+console.log(`WS on ${config.wsPort}`);
