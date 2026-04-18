@@ -5,12 +5,18 @@ class ViewerState {
   final bool loading;
   final String? error;
   final List<ProducerInfo> producers;
+  final String? activeSpeakerPeerId;
+  final int viewerCount;
+  final Map<String, double> peerVolumes;
 
   const ViewerState({
     required this.connected,
     required this.loading,
     required this.error,
     required this.producers,
+    this.activeSpeakerPeerId,
+    this.viewerCount = 0,
+    this.peerVolumes = const {},
   });
 
   factory ViewerState.initial() {
@@ -19,6 +25,8 @@ class ViewerState {
       loading: false,
       error: null,
       producers: [],
+      viewerCount: 0,
+      peerVolumes: {},
     );
   }
 
@@ -27,12 +35,18 @@ class ViewerState {
     bool? loading,
     String? error,
     List<ProducerInfo>? producers,
+    String? activeSpeakerPeerId,
+    int? viewerCount,
+    Map<String, double>? peerVolumes,
   }) {
     return ViewerState(
       connected: connected ?? this.connected,
       loading: loading ?? this.loading,
-      error: error,
+      error: error ?? this.error,
       producers: producers ?? this.producers,
+      activeSpeakerPeerId: activeSpeakerPeerId ?? this.activeSpeakerPeerId,
+      viewerCount: viewerCount ?? this.viewerCount,
+      peerVolumes: peerVolumes ?? this.peerVolumes,
     );
   }
 }

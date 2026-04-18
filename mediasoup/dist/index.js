@@ -50,7 +50,6 @@ async function startMediasoup() {
             logLevel: "debug",
             logTags: ["info", "ice", "dtls", "rtp", "srtp", "rtcp"]
         });
-        // Create WebRtcServer for each worker (distributing ports)
         const webRtcServerOptions = clone(config.webRtcServerOptions);
         for (const listenInfo of webRtcServerOptions.listenInfos) {
             listenInfo.port += i;
@@ -135,7 +134,6 @@ wss.on("connection", (ws) => {
                     appData: { peerId: peer.id }
                 });
                 peer.addProducer(producer);
-                // Phase 2: Add producer to observers
                 await room.addProducerToObservers(producer);
                 room.broadcast("newProducer", {
                     producerId: producer.id,
@@ -148,7 +146,6 @@ wss.on("connection", (ws) => {
                 const transport = peer.getTransport(data.transportId);
                 if (!transport)
                     return peer.send("error", requestId, { message: "Transport not found" });
-                // Find the producer in the room
                 let targetProducer;
                 for (const p of room.peers.values()) {
                     targetProducer = p.getProducer(data.producerId);
@@ -172,6 +169,22 @@ wss.on("connection", (ws) => {
                     kind: consumer.kind,
                     rtpParameters: consumer.rtpParameters
                 });
+            }
+            if (action === "produceData") {
+                const transport = peer.getTransport(data.transportId);
+                if (!transport)
+                    return peer.send("error", requestId, { message: "Transport not found" });
+                const dataProducer = await transport.produceData({
+                    label: data.label,
+                    protocol: data.protocol,
+                    appData: { peerId: peer.id }
+                });
+                peer.addDataProducer(dataProducer);
+                // Phase 3: Bot interaction - bot consumes peer's data for echo logic
+                if (room.bot) {
+                    await room.bot.consumeData(dataProducer, peer);
+                }
+                return peer.send("dataProduced", requestId, { dataProducerId: dataProducer.id });
             }
             if (action === "resumeConsumer") {
                 const consumer = peer.getConsumer(data.consumerId);

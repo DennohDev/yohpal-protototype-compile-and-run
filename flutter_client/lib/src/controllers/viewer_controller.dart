@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:mediasfu_mediasoup_client/mediasfu_mediasoup_client.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../config/app_config.dart';
 import '../models/consumer_info.dart';
@@ -18,7 +19,11 @@ class ViewerController {
   final String turnPassword;
 
   final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
-  final RemoteMediaAttacher _attacher = RemoteMediaAttacher();
+  final RTCVideoRenderer remoteAudioRenderer = RTCVideoRenderer();
+
+  MediaStream? _globalAudioStream;
+  MediaStream? _globalVideoStream;
+
   final StreamController<ViewerState> _stateController = StreamController<ViewerState>.broadcast();
 
   ViewerState _state = ViewerState.initial();
@@ -50,7 +55,18 @@ class ViewerController {
 
   Future<void> initialize() async {
     try {
+      print('[DEBUG] ViewerController: Initializing remoteRenderer...');
       await remoteRenderer.initialize();
+      await remoteAudioRenderer.initialize();
+      
+      _globalAudioStream = await createLocalMediaStream('yohpal_global_audio');
+      _globalVideoStream = await createLocalMediaStream('yohpal_global_video');
+
+      // CRITICAL: Mute video by default to allow Auto-Play on Chrome
+      remoteRenderer.muted = true; 
+      // Audio is unmuted since user gesture enabled playback
+      remoteAudioRenderer.muted = false; 
+      await remoteAudioRenderer.setVolume(1.0);
       _emit(_state.copyWith(loading: false));
     } catch (e) {
       _emit(_state.copyWith(loading: false, error: 'Failed to initialize renderer: $e'));
@@ -83,6 +99,34 @@ class ViewerController {
             _consumers.remove(consumer);
             _remoteMedia = _remoteMedia.removeByProducerId(producerId ?? '');
           }
+        } else if (event.action == 'activeSpeaker') {
+          final peerId = event.data['peerId'] as String?;
+          _emit(_state.copyWith(activeSpeakerPeerId: peerId));
+        } else if (event.action == 'viewerCount') {
+          final count = event.data['count'] as int? ?? 0;
+          _emit(_state.copyWith(viewerCount: count));
+        } else if (event.action == 'audioLevels') {
+          final levelsList = event.data['levels'] as List?;
+          if (levelsList != null) {
+            final Map<String, double> volumes = {};
+            for (final item in levelsList) {
+              if (item is Map) {
+                final pid = item['peerId'] as String?;
+                if (pid == null) continue;
+                final vol = (item['volume'] as num?)?.toDouble() ?? -80.0;
+                // Sensitvity boost for UI visualizer
+                final normalized = (vol + 80) / 60.0; 
+                volumes[pid] = normalized.clamp(0.0, 1.0);
+              }
+            }
+            _emit(_state.copyWith(peerVolumes: volumes));
+          }
+        } else if (event.action == 'consumerPaused') {
+          final consumerId = event.data['consumerId'] as String?;
+          print('[RTC] ViewerController: Consumer PAUSED by server id=$consumerId');
+        } else if (event.action == 'consumerClosed') {
+          final consumerId = event.data['consumerId'] as String?;
+          print('[RTC] ViewerController: Consumer CLOSED by server id=$consumerId');
         } else if (event.action == 'socketClosed') {
           _emit(_state.copyWith(connected: false, loading: false, error: 'Server connection closed'));
         } else if (event.action == 'error') {
@@ -127,26 +171,28 @@ class ViewerController {
       // 5. Set up Transport Callbacks
       // The mediasfu_mediasoup_client library passes callback & errback INSIDE the data map.
       _recvTransport!.on('connect', (data) async {
-        print('[VIEWER connect] data type: ${data.runtimeType}');
-        // ignore: avoid_dynamic_calls
-        print('[VIEWER connect] data keys: ${data is Map ? (data as Map).keys.toList() : data}');
-        print('[VIEWER connect] data: $data');
-        
-        final callback = data['callback'];
-        final errback = data['errback'];
-        print('[VIEWER connect] callback=$callback errback=$errback');
-        
+        print('[DEBUG] ViewerController: Transport CONNECTING...');
+        final callback = data['callback'] as Function;
+        final errback = data['errback'] as Function;
         try {
           await _signaling!.request('connectTransport', {
             'transportId': _recvTransport!.id,
-            'dtlsParameters': data['dtlsParameters'].toMap(),
+            'dtlsParameters': (data['dtlsParameters'] as DtlsParameters).toMap(),
           }).timeout(const Duration(seconds: 5));
-          print('[VIEWER connect] connectTransport succeeded');
-          if (callback != null) callback();
+          print('[DEBUG] ViewerController: Transport CONNECTED.');
+          callback();
         } catch (e) {
-          print('[VIEWER connect] ERROR: $e');
-          if (errback != null) errback(e);
+          print('[DEBUG] ViewerController: Transport CONNECT FAILED: $e');
+          errback(e);
         }
+      });
+
+      _recvTransport!.on('connectionstatechange', (state) {
+        print('[RTC] ViewerController: Transport CONNECTION STATE: $state');
+      });
+
+      _recvTransport!.on('iceconnectionstatechange', (state) {
+        print('[RTC] ViewerController: Transport ICE STATE: $state');
       });
 
       // 6. List and Consume existing Producers
@@ -191,43 +237,84 @@ class ViewerController {
       
       // 2. Start Local Consumption via recvTransport.consume()
       print('[VIEWER consume] Calling recvTransport.consume() consumerId=${data['consumerId']}');
-      _recvTransport!.consume(
+      final consumer = _recvTransport!.consume(
         id: data['consumerId'],
         producerId: data['producerId'],
         peerId: producer.peerId ?? 'remote-peer',
         kind: RTCRtpMediaTypeExtension.fromString(data['kind']),
         rtpParameters: RtpParameters.fromMap(data['rtpParameters']),
         appData: data['appData'] ?? {},
-        accept: () { print('[VIEWER consume] accept() called for ${data['consumerId']}'); }, 
       );
 
-      // 3. Give the consumer time to initialize
-      print('[VIEWER consume] Waiting 2s for consumerCallback...');
-      await Future.delayed(const Duration(seconds: 2));
-      print('[VIEWER consume] _consumers count=${_consumers.length} ids=${_consumers.map((c) => c.producerId).toList()}');
-
-      // 4. Find consumer from consumerCallback
-      final consumer = _consumers.where((c) => c.producerId == producer.producerId).firstOrNull;
-      if (consumer == null) {
-        print('[VIEWER consume] ERROR: Consumer not found after 2s! consumerCallback may not have fired.');
-        throw Exception('Consumer for producer ${producer.producerId} was not created');
-      }
-      print('[VIEWER consume] Consumer found: id=${consumer.id} track=${consumer.track} trackKind=${consumer.track?.kind}');
-
-      // 5. Resume Consumer on Server
+      // 3. Force Immediate Resume
       print('[VIEWER consume] Resuming consumer on server...');
-      await _signaling!.request('resumeConsumer', {'consumerId': consumer.id}).timeout(const Duration(seconds: 5));
-      print('[VIEWER consume] Consumer resumed');
+      await _signaling!.request('resumeConsumer', {'consumerId': data['consumerId']}).timeout(const Duration(seconds: 5));
+
+      // 4. Wait for the internal callback to catch the track
+      for (int i = 0; i < 10; i++) {
+        Consumer? c;
+        for (final item in _consumers) {
+          if (item.producerId == producer.producerId) {
+            c = item;
+            break;
+          }
+        }
+        if (c != null && c.track != null) {
+          print('[VIEWER consume] Consumer found after ${i * 100}ms');
+          break;
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+
+      Consumer? trackedConsumer;
+      for (final item in _consumers) {
+        if (item.producerId == producer.producerId) {
+          trackedConsumer = item;
+          break;
+        }
+      }
+      if (trackedConsumer == null) {
+        throw Exception('Consumer for producer ${producer.producerId} timed out');
+      }
 
       // 6. Attach to UI
       final info = ConsumerInfo.fromMap(data);
       _remoteMedia = _remoteMedia.upsert(info);
-      print('[VIEWER consume] Attaching track=${consumer.track} to renderer...');
-      await _attacher.attachTrack(
-        track: consumer.track, 
-        consumer: info, 
-        renderer: remoteRenderer
-      );
+      
+      final peerId = producer.peerId ?? 'remote-peer';
+      if (trackedConsumer.track != null) {
+        final track = trackedConsumer.track!;
+        print('[VIEWER consume] Attaching track=${track.id} kind=${track.kind} for peer=$peerId');
+        
+        track.onEnded = () {
+          print('[RTC] ViewerController: Track ENDED kind=${track.kind} id=${track.id}');
+        };
+        track.onMute = () {
+          print('[RTC] ViewerController: Track MUTED kind=${track.kind} id=${track.id}');
+        };
+        track.onUnMute = () {
+          print('[RTC] ViewerController: Track UNMUTED kind=${track.kind} id=${track.id}');
+        };
+
+        if (track.kind == 'audio') {
+          await _globalAudioStream!.addTrack(track);
+          // If this is the very first track, bind the stream to spin up the HTML element.
+          if (remoteAudioRenderer.srcObject != _globalAudioStream) {
+            remoteAudioRenderer.srcObject = _globalAudioStream;
+          }
+        } else if (track.kind == 'video') {
+          // HTML5 Video Elements CANNOT natively mix multiple video tracks.
+          // They will corrupt and render black. We must prune older/ghost video tracks first!
+          for (var existing in _globalVideoStream!.getVideoTracks()) {
+            await _globalVideoStream!.removeTrack(existing);
+          }
+          await _globalVideoStream!.addTrack(track);
+          // If this is the very first track, bind the stream to spin up the HTML element.
+          if (remoteRenderer.srcObject != _globalVideoStream) {
+            remoteRenderer.srcObject = _globalVideoStream;
+          }
+        }
+      }
       print('[VIEWER consume] Done. renderer.srcObject=${remoteRenderer.srcObject} renderVideo=${remoteRenderer.value.renderVideo}');
     } catch (e) {
       print('[VIEWER consume] CATCH: $e');
@@ -252,8 +339,17 @@ class ViewerController {
         await _signaling!.request('leaveRoom', {}).catchError((_) => null);
       }
       
+      for (final track in _globalAudioStream?.getTracks() ?? []) await track.stop();
+      await _globalAudioStream?.dispose();
+      _globalAudioStream = null;
+
+      for (final track in _globalVideoStream?.getTracks() ?? []) await track.stop();
+      await _globalVideoStream?.dispose();
+      _globalVideoStream = null;
+      
       _remoteMedia = RemoteMediaState.initial();
       await remoteRenderer.dispose();
+      await remoteAudioRenderer.dispose();
       await _signaling?.close();
       _emit(ViewerState.initial());
     } catch (e) {

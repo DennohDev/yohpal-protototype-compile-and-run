@@ -1,8 +1,12 @@
+import { Bot } from './Bot.js';
+import { Broadcaster } from './Broadcaster.js';
 export class Room {
     id;
     router;
     webRtcServer;
     peers = new Map();
+    broadcasters = new Map();
+    bot;
     audioLevelObserver;
     activeSpeakerObserver;
     static async create(roomId, router, webRtcServer) {
@@ -14,6 +18,8 @@ export class Room {
         const activeSpeakerObserver = await router.createActiveSpeakerObserver();
         const room = new Room(roomId, router, webRtcServer, audioLevelObserver, activeSpeakerObserver);
         room.handleObservers();
+        // Optionally create a bot for every room (like the demo)
+        room.bot = await Bot.create(router);
         return room;
     }
     constructor(roomId, router, webRtcServer, audioLevelObserver, activeSpeakerObserver) {
@@ -32,12 +38,10 @@ export class Room {
             });
         });
         this.audioLevelObserver.on('volumes', (volumes) => {
-            // Potentially useful for UI volume indicators
             const levels = volumes.map(({ producer, volume }) => ({
                 peerId: producer.appData.peerId,
                 volume
             }));
-            // Only broadcast if there are levels to save bandwidth
             if (levels.length > 0) {
                 this.broadcast('audioLevels', { levels });
             }
@@ -69,10 +73,20 @@ export class Room {
             peer.send(action, null, data);
         });
     }
+    async getOrCreateBroadcaster(broadcasterId) {
+        if (this.broadcasters.has(broadcasterId))
+            return this.broadcasters.get(broadcasterId);
+        const broadcaster = new Broadcaster(broadcasterId);
+        this.broadcasters.set(broadcasterId, broadcaster);
+        return broadcaster;
+    }
     close() {
         this.router.close();
         this.audioLevelObserver.close();
         this.activeSpeakerObserver.close();
+        if (this.bot)
+            this.bot.close();
+        this.broadcasters.forEach(b => b.close());
         this.peers.forEach(peer => peer.close());
         this.peers.clear();
     }

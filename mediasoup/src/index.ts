@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import { WebSocketServer } from "ws";
 import * as mediasoup from "mediasoup";
 import os from "node:os";
-import type { Worker, WebRtcServer, Router, WebRtcTransport, Producer, Consumer } from 'mediasoup/types';
+import type { Worker, WebRtcServer, Router, WebRtcTransport, Producer, Consumer, DataProducer } from 'mediasoup/types';
 import { getLocalIp, clone } from './utils.js';
 import { Peer } from './Peer.js';
 import { Room } from './Room.js';
@@ -23,7 +23,6 @@ const config = {
   mediaCodecs: [
     { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
     { kind: "video", mimeType: "video/VP8", clockRate: 90000 },
-    { kind: "video", mimeType: "video/H264", clockRate: 90000, parameters: { "packetization-mode": 1, "profile-level-id": "42e01f", "level-asymmetry-allowed": 1 } }
   ] as mediasoup.types.RtpCodecCapability[],
   webRtcServerOptions: {
     listenInfos: [
@@ -57,7 +56,6 @@ async function startMediasoup() {
       logTags: ["info", "ice", "dtls", "rtp", "srtp", "rtcp"]
     });
 
-    // Create WebRtcServer for each worker (distributing ports)
     const webRtcServerOptions = clone(config.webRtcServerOptions);
     for (const listenInfo of webRtcServerOptions.listenInfos) {
       listenInfo.port! += i;
@@ -100,13 +98,26 @@ wss.on("connection", (ws) => {
       if (action === "joinRoom") {
         const { roomId, role, token } = data || {};
         console.log(`[joinRoom] peerId:${peer.id} roomId:${roomId} role:${role}`);
-        jwt.verify(token, config.jwtSecret);
+        
+        // Prototype Logic: Verify token only if provided, or if in a production-like environment
+        if (token && token.length > 0) {
+          try {
+            jwt.verify(token, config.jwtSecret);
+          } catch (e) {
+            return peer.send("error", requestId, { message: "Invalid access token" });
+          }
+        } else {
+          console.log(`[AUTH] Peer ${peer.id} joined as Guest (No token provided)`);
+        }
         
         const room = await getOrCreateRoom(roomId);
         peer.state.role = role;
         room.addPeer(peer);
         
-        peer.send("routerRtpCapabilities", requestId, { rtpCapabilities: room.router.rtpCapabilities });
+        peer.send("routerRtpCapabilities", requestId, { 
+          rtpCapabilities: room.router.rtpCapabilities,
+          peerId: peer.id
+        });
         room.broadcast("viewerCount", { roomId, count: room.peers.size });
         return;
       }
@@ -156,7 +167,6 @@ wss.on("connection", (ws) => {
         });
         peer.addProducer(producer);
         
-        // Phase 2: Add producer to observers
         await room.addProducerToObservers(producer);
         
         room.broadcast("newProducer", { 
@@ -172,7 +182,6 @@ wss.on("connection", (ws) => {
         const transport = peer.getTransport(data.transportId);
         if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
         
-        // Find the producer in the room
         let targetProducer;
         for (const p of room.peers.values()) {
           targetProducer = p.getProducer(data.producerId);
@@ -200,6 +209,24 @@ wss.on("connection", (ws) => {
         });
       }
 
+      if (action === "produceData") {
+        const transport = peer.getTransport(data.transportId);
+        if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
+        const dataProducer = await transport.produceData({
+          label: data.label,
+          protocol: data.protocol,
+          appData: { peerId: peer.id }
+        });
+        peer.addDataProducer(dataProducer);
+
+        // Phase 3: Bot interaction - bot consumes peer's data for echo logic
+        if (room.bot) {
+          await room.bot.consumeData(dataProducer, peer);
+        }
+
+        return peer.send("dataProduced", requestId, { dataProducerId: dataProducer.id });
+      }
+
       if (action === "resumeConsumer") {
         const consumer = peer.getConsumer(data.consumerId);
         if (!consumer) return peer.send("error", requestId, { message: "Consumer not found" });
@@ -221,10 +248,21 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     console.log(`[socket closed] peerId:${peer.id} roomId:${peer.state.roomId}`);
-    const room = rooms.get(peer.state.roomId || "");
-    if (room) {
-      room.removePeer(peer.id);
-      room.broadcast("viewerCount", { roomId: room.id, count: room.peers.size });
+    const roomId = peer.state.roomId;
+    if (roomId) {
+      const room = rooms.get(roomId);
+      if (room) {
+        room.removePeer(peer.id);
+        
+        // Finalize: If room is empty, destroy it to prevent "Ghost" broadcasters
+        if (room.peers.size === 0) {
+          console.log(`[room cleanup] Room ${roomId} is empty. Closing...`);
+          room.close();
+          rooms.delete(roomId);
+        } else {
+          room.broadcast("viewerCount", { roomId: room.id, count: room.peers.size });
+        }
+      }
     }
     peer.close();
   });

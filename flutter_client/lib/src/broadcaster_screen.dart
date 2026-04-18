@@ -1,211 +1,306 @@
 import 'dart:convert';
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:http/http.dart' as http;
-
-import 'config/app_config.dart';
+import 'theme/app_theme.dart';
+import 'widgets/premium_widgets.dart';
 import 'controllers/broadcaster_controller.dart';
+import 'models/broadcaster_state.dart';
+import 'config/app_config.dart';
 
 class BroadcasterScreen extends StatefulWidget {
-  const BroadcasterScreen({super.key});
+  final String roomId;
+  final String serverUrl;
+  final String token;
+
+  const BroadcasterScreen({
+    super.key,
+    required this.roomId,
+    required this.serverUrl,
+    required this.token,
+  });
 
   @override
   State<BroadcasterScreen> createState() => _BroadcasterScreenState();
 }
 
 class _BroadcasterScreenState extends State<BroadcasterScreen> {
-  final _server = TextEditingController(text: 'ws://localhost:3001');
-  final _roomId = TextEditingController(text: 'room1');
-  final _token = TextEditingController();
-  final _lanIp = TextEditingController(); // Leave empty for auto-discovery
-  final _turnUser = TextEditingController(text: 'localuser');
-  final _turnPass = TextEditingController(text: 'localpass');
-
   BroadcasterController? _controller;
-  BroadcasterStatus _status = BroadcasterStatus.initial;
-  
-  StreamSubscription<BroadcasterStatus>? _statusSub;
-  StreamSubscription<String?>? _errorSub;
+  bool _isMicOn = true;
+  bool _isCameraOn = true;
+  final List<String> _uiLogs = [];
 
-  final List<String> _logs = [];
-
-  void _addLog(String msg) {
-    if (!mounted) return;
-    setState(() {
-      _logs.insert(0, '${DateTime.now().toIso8601String().split('T').last.substring(0, 8)} - $msg');
-      if (_logs.length > 50) _logs.removeLast();
-    });
-  }
-
-  Future<void> _init() async {
-    String finalLanIp = _lanIp.text.trim();
-
-    // Auto-discovery logic: if LAN IP is empty, fetch it from the server's health check
-    if (finalLanIp.isEmpty) {
-      try {
-        final uri = Uri.parse(_server.text.replaceFirst('ws', 'http'));
-        final healthUri = Uri(scheme: uri.scheme, host: uri.host, port: 3000, path: '/health');
-        
-        _addLog('Attempting IP auto-discovery from $healthUri...');
-        final response = await http.get(healthUri).timeout(const Duration(seconds: 3));
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          finalLanIp = data['announcedIp'] ?? '';
-          _addLog('Auto-discovered LAN IP: $finalLanIp');
-          if (mounted) setState(() => _lanIp.text = finalLanIp);
-        }
-      } catch (e) {
-        _addLog('Auto-discovery failed: $e. Falling back to localhost.');
-        finalLanIp = '127.0.0.1';
-      }
-    }
-
-    _controller = BroadcasterController(
-      config: AppConfig(wsUrl: _server.text, roomId: _roomId.text, jwtToken: _token.text),
-      lanIp: finalLanIp,
-      turnUsername: _turnUser.text,
-      turnPassword: _turnPass.text,
-    );
-
-    _statusSub = _controller!.status.listen((status) {
-      if (!mounted) return;
-      setState(() => _status = status);
-      _addLog('Status changed: ${status.name}');
-    });
-
-    _errorSub = _controller!.errors.listen((error) {
-      if (error != null) _addLog('ERROR: $error');
-    });
-
-    _addLog('Initializing camera preview...');
-    await _controller!.initialize();
+  void _addUiLog(String msg) {
+    print(msg);
+    if (mounted) setState(() => _uiLogs.insert(0, msg));
   }
 
   @override
   void dispose() {
-    _statusSub?.cancel();
-    _errorSub?.cancel();
     _controller?.stop();
     super.dispose();
   }
 
-  Widget _buildSetupView() {
-    final renderer = _controller?.localRenderer;
-    final isInitialized = _status != BroadcasterStatus.initial && _status != BroadcasterStatus.stopped;
+  Future<void> _startBroadcasting() async {
+    _addUiLog('[DEBUG] UI: BUTTON CLICKED!');
     
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        TextField(controller: _server, decoration: const InputDecoration(labelText: 'Server URL (ws://...)')),
-        const SizedBox(height: 8),
-        TextField(controller: _roomId, decoration: const InputDecoration(labelText: 'Room ID')),
-        const SizedBox(height: 8),
-        TextField(controller: _token, decoration: const InputDecoration(labelText: 'JWT Token')),
-        const SizedBox(height: 8),
-        TextField(controller: _lanIp, decoration: const InputDecoration(labelText: 'LAN IP')),
-        const SizedBox(height: 8),
-        TextField(controller: _turnUser, decoration: const InputDecoration(labelText: 'TURN Username')),
-        const SizedBox(height: 8),
-        TextField(controller: _turnPass, decoration: const InputDecoration(labelText: 'TURN Password')),
-        const SizedBox(height: 12),
-        SizedBox(height: 240, child: renderer == null ? const Center(child: Text('Initialize preview')) : RTCVideoView(renderer, mirror: true)),
-        const SizedBox(height: 12),
-        ElevatedButton(onPressed: isInitialized ? null : _init, child: const Text('Initialize')),
-        const SizedBox(height: 8),
-        ElevatedButton(
-          onPressed: !isInitialized ? null : () async {
-            _addLog('Triggering go live flow...');
-            await _controller!.goLive();
-          },
-          child: const Text('Go Live'),
+    try {
+      // 1. Create controller immediately
+      _addUiLog('[DEBUG] UI: Constructing Controller...');
+      _controller = BroadcasterController(
+        config: AppConfig(
+          wsUrl: widget.serverUrl, 
+          roomId: widget.roomId, 
+          jwtToken: widget.token
         ),
-        const SizedBox(height: 16),
-        const Text('Logs:', style: TextStyle(fontWeight: FontWeight.bold)),
-        ..._logs.map((L) => Text(L, style: const TextStyle(fontSize: 12, color: Colors.grey))),
-      ],
-    );
-  }
+        lanIp: '127.0.0.1',
+        turnUsername: 'localuser',
+        turnPassword: 'localpass',
+      );
 
-  Widget _buildLiveView() {
-    final renderer = _controller?.localRenderer;
-    return Column(
-      children: [
-        Expanded(
-          flex: 3,
-          child: Stack(
-            children: [
-              if (renderer != null) 
-                Positioned.fill(child: RTCVideoView(renderer, mirror: true, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)),
-              Positioned(
-                top: 16,
-                right: 16,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(4)),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.circle, color: Colors.white, size: 12),
-                      SizedBox(width: 6),
-                      Text('LIVE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ),
-              Positioned(
-                bottom: 16,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade900, foregroundColor: Colors.white),
-                    onPressed: () async {
-                      _addLog('Stopping stream...');
-                      await _controller!.stop();
-                      setState(() => _status = BroadcasterStatus.initial);
-                    },
-                    child: const Text('End Stream'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          flex: 1,
-          child: Container(
-            color: Colors.grey.shade100,
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Live Logs & Events', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                const Divider(),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _logs.length,
-                    itemBuilder: (ctx, i) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(_logs[i], style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+      if (mounted) setState(() {});
+      _addUiLog('[DEBUG] UI: Controller assigned to state.');
+
+      _addUiLog('[DEBUG] UI: Starting initialization...');
+      await _controller!.initialize();
+      
+      _addUiLog('[DEBUG] UI: Going Live...');
+      await _controller!.goLive();
+    } catch (e, stack) {
+      _addUiLog('[ERROR] UI: STASH CRASHED! $e');
+      print('CRASH: $stack');
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isLive = _status == BroadcasterStatus.live;
     return Scaffold(
-      appBar: isLive ? null : AppBar(title: const Text('Broadcaster Setup')),
-      body: SafeArea(
-        child: isLive ? _buildLiveView() : _buildSetupView(),
+      backgroundColor: Colors.black,
+      body: StreamBuilder<BroadcasterState>(
+        stream: _controller?.stateStream,
+        initialData: _controller?.currentState ?? BroadcasterState.initial(),
+        builder: (context, snapshot) {
+          final state = snapshot.data!;
+          final isLive = state.status == BroadcasterStatus.live;
+          
+          return Stack(
+            children: [
+              // 1. Full Screen Video Preview
+              Positioned.fill(
+                child: _controller?.localRenderer != null
+                    ? Stack(
+                    children: [
+                      RTCVideoView(
+                        _controller!.localRenderer,
+                        mirror: true,
+                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                      ),
+                      // 1. Audio Pulse Overlay
+                      Positioned(
+                        bottom: 150,
+                        left: 20,
+                        child: _buildVoicePulse(state.volumeLevel),
+                      ),
+                    ],
+                  )
+                    : Container(
+                        color: AppTheme.background,
+                        child: const Center(
+                          child: CircularProgressIndicator(color: AppTheme.primary),
+                        ),
+                      ),
+              ),
+
+              // 2. Top Header Overlay
+              Positioned(
+                top: 60,
+                left: 20,
+                right: 20,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
+                      onPressed: () {
+                        _controller?.stop();
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                    if (isLive) 
+                      const StatusBadge(label: 'LIVE', color: AppTheme.primary)
+                    else 
+                      StatusBadge(label: state.status.name.toUpperCase(), color: Colors.blueAccent),
+                    
+                    if (isLive)
+                      GlassCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.remove_red_eye_outlined, color: Colors.white70, size: 16),
+                            const SizedBox(width: 8),
+                            Text('${state.viewerCount}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              // 3. Bottom Controls Overlay
+              Positioned(
+                bottom: 40,
+                left: 20,
+                right: 20,
+                child: Column(
+                  children: [
+                    if (isLive)
+                      SizedBox(
+                        height: 120,
+                        child: ListView.builder(
+                          itemCount: 1,
+                          reverse: true,
+                          itemBuilder: (context, index) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8.0),
+                            child: Row(
+                              children: [
+                                const CircleAvatar(radius: 12, backgroundColor: AppTheme.primary, child: Text('Y', style: TextStyle(fontSize: 10))),
+                                const SizedBox(width: 8),
+                                GlassCard(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: const Text('Stream is live and healthy!', style: TextStyle(fontSize: 12)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    // Voice Visualizer Pulse
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.graphic_eq, size: 14, color: AppTheme.primary),
+                        const SizedBox(width: 10),
+                        _buildVoicePulse(state.volumeLevel),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _buildCircularControl(
+                          icon: _isMicOn ? Icons.mic_none : Icons.mic_off,
+                          isActive: _isMicOn,
+                          onTap: () {
+                            setState(() => _isMicOn = !_isMicOn);
+                            _controller?.toggleMic(_isMicOn);
+                          },
+                        ),
+                        _buildLiveButton(state),
+                        _buildCircularControl(
+                          icon: _isCameraOn ? Icons.videocam_outlined : Icons.videocam_off_outlined,
+                          isActive: _isCameraOn,
+                          onTap: () {
+                            setState(() => _isCameraOn = !_isCameraOn);
+                            _controller?.toggleCamera(_isCameraOn);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              if (state.error != null)
+                Positioned(
+                  top: 120,
+                  left: 20,
+                  right: 20,
+                  child: GlassCard(
+                    opacity: 0.2,
+                    child: Text('Error: ${state.error}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildVoicePulse(double level) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 100),
+      height: 4,
+      width: 100 * level.clamp(0.1, 1.0),
+      decoration: BoxDecoration(
+        color: level > 0.1 ? AppTheme.primary : Colors.white24,
+        borderRadius: BorderRadius.circular(2),
+        boxShadow: [
+          if (level > 0.1)
+            BoxShadow(
+              color: AppTheme.primary.withOpacity(0.5),
+              blurRadius: 10,
+              spreadRadius: 2,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCircularControl({required IconData icon, required bool isActive, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: GlassCard(
+        padding: const EdgeInsets.all(16),
+        borderRadius: BorderRadius.circular(50),
+        child: Icon(icon, color: isActive ? Colors.white : Colors.redAccent, size: 24),
+      ),
+    );
+  }
+
+  Widget _buildLiveButton(BroadcasterState state) {
+    final isLive = state.status == BroadcasterStatus.live;
+    final isBusy = state.status == BroadcasterStatus.goingLive || state.status == BroadcasterStatus.initializing;
+
+    return GestureDetector(
+      onTap: () {
+        _addUiLog('[DEBUG] UI: BUTTON GESTURE DETECTED!');
+        if (isLive) {
+          _controller?.stop();
+        } else {
+          _startBroadcasting();
+        }
+      },
+      child: Container(
+        width: 80,
+        height: 80,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white24, width: 4),
+          gradient: RadialGradient(
+            colors: isLive 
+              ? [Colors.red, Colors.red.shade900]
+              : [AppTheme.primary, AppTheme.secondary],
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.primary.withOpacity(0.4),
+              blurRadius: 20,
+              spreadRadius: 2,
+            ),
+          ],
+        ),
+        child: Center(
+          child: isBusy 
+            ? const CircularProgressIndicator(color: Colors.white, strokeWidth: 2)
+            : Icon(isLive ? Icons.stop : Icons.sensors, color: Colors.white, size: 32),
+        ),
       ),
     );
   }

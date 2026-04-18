@@ -6,6 +6,8 @@ export class Peer {
     transports = new Map();
     producers = new Map();
     consumers = new Map();
+    dataProducers = new Map();
+    dataConsumers = new Map();
     constructor(peerId, ws) {
         this.id = peerId;
         this.ws = ws;
@@ -38,6 +40,18 @@ export class Peer {
     getConsumer(consumerId) {
         return this.consumers.get(consumerId);
     }
+    addDataProducer(dataProducer) {
+        this.dataProducers.set(dataProducer.id, dataProducer);
+    }
+    getDataProducer(dataProducerId) {
+        return this.dataProducers.get(dataProducerId);
+    }
+    addDataConsumer(dataConsumer) {
+        this.dataConsumers.set(dataConsumer.id, dataConsumer);
+    }
+    getDataConsumer(dataConsumerId) {
+        return this.dataConsumers.get(dataConsumerId);
+    }
     serializeProducers() {
         return Array.from(this.producers.values()).map(p => ({
             producerId: p.id,
@@ -49,6 +63,8 @@ export class Peer {
         this.transports.forEach(t => t.close());
         this.producers.forEach(p => p.close());
         this.consumers.forEach(c => c.close());
+        this.dataProducers.forEach(dp => dp.close());
+        this.dataConsumers.forEach(dc => dc.close());
         this.ws.close();
     }
 }

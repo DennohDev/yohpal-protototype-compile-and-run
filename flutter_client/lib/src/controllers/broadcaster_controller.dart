@@ -1,10 +1,10 @@
 import 'dart:async';
-
 import 'package:mediasfu_mediasoup_client/mediasfu_mediasoup_client.dart';
-
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../config/app_config.dart';
 import '../signaling/signaling_client.dart';
 import '../signaling/signal_message.dart';
+import '../models/broadcaster_state.dart';
 
 enum BroadcasterStatus { initial, initializing, ready, goingLive, live, error, stopped }
 
@@ -16,8 +16,7 @@ class BroadcasterController {
 
   final RTCVideoRenderer localRenderer = RTCVideoRenderer();
   
-  final StreamController<BroadcasterStatus> _statusController = StreamController<BroadcasterStatus>.broadcast();
-  final StreamController<String?> _errorController = StreamController<String?>.broadcast();
+  final StreamController<BroadcasterState> _stateController = StreamController<BroadcasterState>.broadcast();
   
   SignalingClient? _signaling;
   Device? _device;
@@ -26,7 +25,7 @@ class BroadcasterController {
   StreamSubscription<SignalMessage>? _eventsSub;
 
   final List<Producer> _producers = [];
-  BroadcasterStatus _status = BroadcasterStatus.initial;
+  BroadcasterState _state = BroadcasterState.initial();
 
   BroadcasterController({
     required this.config,
@@ -35,173 +34,206 @@ class BroadcasterController {
     required this.turnPassword,
   });
 
-  Stream<BroadcasterStatus> get status => _statusController.stream;
-  Stream<String?> get errors => _errorController.stream;
+  Stream<BroadcasterState> get stateStream => _stateController.stream;
+  BroadcasterState get currentState => _state;
 
-  void _setStatus(BroadcasterStatus s) {
-    _status = s;
-    _statusController.add(s);
-  }
-
-  void _setError(String? e) {
-    if (e != null) _setStatus(BroadcasterStatus.error);
-    _errorController.add(e);
+  void _emit(BroadcasterState s) {
+    _state = s;
+    _stateController.add(s);
   }
 
   Future<void> initialize() async {
+    print('[DEBUG] BroadcasterController: Starting initialize()...');
     try {
-      _setStatus(BroadcasterStatus.initializing);
-      await localRenderer.initialize();
+      _emit(_state.copyWith(status: BroadcasterStatus.initializing));
       
+      print('[DEBUG] BroadcasterController: Initializing localRenderer...');
+      await localRenderer.initialize();
+      print('[DEBUG] BroadcasterController: localRenderer initialized.');
+      
+      print('[DEBUG] BroadcasterController: Requesting getUserMedia...');
       _localStream = await navigator.mediaDevices.getUserMedia({
         'audio': true, 
         'video': {'facingMode': 'user'}
       }).timeout(const Duration(seconds: 10), onTimeout: () {
-        throw TimeoutException('Camera/Microphone access timed out. Please grant permissions.');
+        print('[DEBUG] BroadcasterController: getUserMedia TIMEOUT (10s)');
+        throw TimeoutException('Camera/Microphone access timed out. Please check permissions.');
       });
+      print('[DEBUG] BroadcasterController: getUserMedia success.');
       
       localRenderer.srcObject = _localStream;
-      _setStatus(BroadcasterStatus.ready);
-    } catch (e) {
-      _setError('Initialization failed: ${e.toString()}');
+      _emit(_state.copyWith(status: BroadcasterStatus.ready));
+      print('[DEBUG] BroadcasterController: Initialization complete. Status: READY');
+    } catch (e, stack) {
+      print('[DEBUG] BroadcasterController: Initialization ERROR: $e');
+      print('[DEBUG] BroadcasterController: StackTrace: $stack');
+      _emit(_state.copyWith(status: BroadcasterStatus.error, error: e.toString()));
     }
   }
 
   Future<void> goLive() async {
     try {
-      _setStatus(BroadcasterStatus.goingLive);
-      _setError(null);
+      print('[DEBUG] BroadcasterController: Starting goLive()...');
+      _emit(_state.copyWith(status: BroadcasterStatus.goingLive, error: null));
 
+      print('[DEBUG] BroadcasterController: Connecting Signaling...');
       _signaling = SignalingClient(Uri.parse(config.wsUrl));
       _signaling!.connect();
 
       _eventsSub = _signaling!.events.listen((event) {
+        print('[DEBUG] BroadcasterController: EVENT received: ${event.action}');
         if (event.action == 'error') {
-          _setError('Signaling Error: ${event.data['message']}');
+          _emit(_state.copyWith(status: BroadcasterStatus.error, error: event.data['message']));
+        } else if (event.action == 'viewerCount') {
+          _emit(_state.copyWith(viewerCount: event.data['count'] as int? ?? 0));
+        } else if (event.action == 'activeSpeaker') {
+          _emit(_state.copyWith(activeSpeakerPeerId: event.data['peerId'] as String?));
+        } else if (event.action == 'audioLevels') {
+          final levelsList = event.data['levels'] as List?;
+          if (levelsList != null) {
+            for (final item in levelsList) {
+              if (item is Map && item['peerId'] == _signaling?.peerId) {
+                final vol = (item['volume'] as num?)?.toDouble() ?? -80.0;
+                // Sensitvity boost for UI visualizer
+                final normalized = (vol + 80) / 60.0; 
+                _emit(_state.copyWith(volumeLevel: normalized.clamp(0.0, 1.0)));
+                break;
+              }
+            }
+          }
         }
       });
 
-      // 1. Join Room
+      print('[DEBUG] BroadcasterController: Requesting joinRoom...');
       final joinResponse = await _signaling!.request('joinRoom', {
         'roomId': config.roomId,
         'role': 'broadcaster',
         'token': config.jwtToken,
-      }).timeout(const Duration(seconds: 5), onTimeout: () {
-        throw TimeoutException('Join room request timed out.');
-      });
+      }).timeout(const Duration(seconds: 5));
+      print('[DEBUG] BroadcasterController: joinRoom SUCCESS.');
 
-      final routerRtpCapabilitiesMap = (joinResponse.data['rtpCapabilities'] as Map).cast<String, dynamic>();
+      final joinData = joinResponse.data as Map<String, dynamic>;
+      _signaling!.peerId = joinData['peerId'] as String?;
+      final routerRtpCapabilitiesMap = joinData['rtpCapabilities'] as Map<String, dynamic>;
 
-      // 2. Initialize Mediasoup Device
+      print('[DEBUG] BroadcasterController: Initializing Device...');
       _device = Device();
       await _device!.load(routerRtpCapabilities: RtpCapabilities.fromMap(routerRtpCapabilitiesMap));
+      print('[DEBUG] BroadcasterController: Device LOADED.');
 
-      // 3. Create Send Transport on Server
+      print('[DEBUG] BroadcasterController: Creating SendTransport...');
       final transportResponse = await _signaling!.request('createTransport', {
         'direction': 'send',
         'sctpCapabilities': _device!.sctpCapabilities.toMap(),
       });
-      final transportData = (transportResponse.data as Map).cast<String, dynamic>();
+      final transportData = transportResponse.data as Map<String, dynamic>;
 
-      // 4. Create Local Send Transport
       _sendTransport = _device!.createSendTransportFromMap(
         transportData,
-        producerCallback: (Producer producer) {
-          _producers.add(producer);
-        },
+        producerCallback: (Producer producer) => _producers.add(producer),
       );
+      print('[DEBUG] BroadcasterController: SendTransport CREATED.');
 
-      // 5. Set up Transport Callbacks
-      // The mediasfu_mediasoup_client library passes callback & errback INSIDE the data map.
       _sendTransport!.on('connect', (data) async {
-        final callback = data['callback'];
-        final errback = data['errback'];
+        print('[DEBUG] BroadcasterController: Transport CONNECTING...');
+        final callback = data['callback'] as Function;
+        final errback = data['errback'] as Function;
         try {
           await _signaling!.request('connectTransport', {
             'transportId': _sendTransport!.id,
-            'dtlsParameters': data['dtlsParameters'].toMap(),
+            'dtlsParameters': (data['dtlsParameters'] as DtlsParameters).toMap(),
           }).timeout(const Duration(seconds: 5));
+          print('[DEBUG] BroadcasterController: Transport CONNECTED.');
           callback();
         } catch (e) {
-          _setError('Transport Connect Failed: $e');
+          print('[DEBUG] BroadcasterController: Transport CONNECT FAILED: $e');
           errback(e);
         }
       });
 
       _sendTransport!.on('produce', (data) async {
-        final callback = data['callback'];
-        final errback = data['errback'];
+        print('[DEBUG] BroadcasterController: PRODUCING ${data['kind']}...');
+        final callback = data['callback'] as Function;
+        final errback = data['errback'] as Function;
         try {
           final produceResponse = await _signaling!.request('produce', {
             'transportId': _sendTransport!.id,
             'kind': data['kind'],
-            'rtpParameters': data['rtpParameters'].toMap(),
+            'rtpParameters': (data['rtpParameters'] as RtpParameters).toMap(),
             'appData': data['appData'],
           }).timeout(const Duration(seconds: 5));
-          // Dart library expects raw String producerId
-          callback(produceResponse.data['producerId'] as String);
+          print('[DEBUG] BroadcasterController: PRODUCED ${data['kind']} success.');
+          final produceData = produceResponse.data as Map<String, dynamic>;
+          callback(produceData['producerId'] as String);
         } catch (e) {
-          _setError('Producer Creation Failed: $e');
+          print('[DEBUG] BroadcasterController: PRODUCE FAILED: $e');
           errback(e);
         }
       });
 
-      // Add delay to allow WebRTC peer connection to fully initialize.
+      print('[DEBUG] BroadcasterController: Awaiting stabilization (500ms)...');
       await Future.delayed(const Duration(milliseconds: 500));
 
-      // 6. Fire produce() for all tracks. The 'produce' event above handles
-      //    signaling with the server. We don't block on producerCallback here
-      //    because Flutter Web's RTCVideoView assertions interfere with async
-      //    completion. Instead we wait a generous period and then declare live.
+      // 6. Sequential Produce: Spaced out to prevent negotiation race conditions in Chrome
       if (_localStream != null) {
         for (final track in _localStream!.getTracks()) {
+          print('[DEBUG] BroadcasterController: Signaling ${track.kind} track...');
           _sendTransport!.produce(
             track: track,
             stream: _localStream!,
             source: 'camera',
             appData: {'peerId': 'local-user', 'trackKind': track.kind},
           );
+          // Wait 1s between tracks to ensure Chrome's engine is ready for the next one
+          await Future.delayed(const Duration(seconds: 1));
         }
       }
 
-      // Wait for produces to complete on the server side.
-      await Future.delayed(const Duration(seconds: 3));
-      _setStatus(BroadcasterStatus.live);
+      print('[DEBUG] BroadcasterController: All tracks produced. Going LIVE.');
+      _emit(_state.copyWith(status: BroadcasterStatus.live));
     } catch (e) {
-      _setError('Go Live Failed: ${e.toString()}');
+      _emit(_state.copyWith(status: BroadcasterStatus.error, error: e.toString()));
       await stop();
+    }
+  }
+
+  Future<void> toggleMic(bool enabled) async {
+    print('[DEBUG] BroadcasterController: Toggling MIC to $enabled');
+    if (_localStream != null) {
+      for (final track in _localStream!.getAudioTracks()) {
+        track.enabled = enabled;
+      }
+    }
+  }
+
+  Future<void> toggleCamera(bool enabled) async {
+    print('[DEBUG] BroadcasterController: Toggling CAMERA to $enabled');
+    if (_localStream != null) {
+      for (final track in _localStream!.getVideoTracks()) {
+        track.enabled = enabled;
+      }
     }
   }
 
   Future<void> stop() async {
     try {
       await _eventsSub?.cancel();
-      
-      for (final producer in _producers) {
-        producer.close();
-      }
+      for (final producer in _producers) producer.close();
       _producers.clear();
-
       _sendTransport?.close();
-      
       if (_signaling != null && _signaling!.isConnected) {
-        await _signaling!.request('leaveRoom', {}).timeout(const Duration(seconds: 2)).catchError((_) => null);
+        await _signaling!.request('leaveRoom', {}).catchError((_) => null);
       }
-      
       if (_localStream != null) {
-        for (final track in _localStream!.getTracks()) {
-          await track.stop();
-        }
-        await _localStream?.dispose();
+        for (final track in _localStream!.getTracks()) await track.stop();
+        await _localStream!.dispose();
         _localStream = null;
       }
-      
       await localRenderer.dispose();
       await _signaling?.close();
-      _setStatus(BroadcasterStatus.stopped);
+      _emit(_state.copyWith(status: BroadcasterStatus.stopped));
     } catch (e) {
-      // Log failure but ensure status represents stopping
-      _setStatus(BroadcasterStatus.stopped);
+      _emit(_state.copyWith(status: BroadcasterStatus.stopped));
     }
   }
 }

@@ -1,64 +1,34 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:http/http.dart' as http;
-
-import 'config/app_config.dart';
+import 'theme/app_theme.dart';
+import 'widgets/premium_widgets.dart';
 import 'controllers/viewer_controller.dart';
 import 'models/viewer_state.dart';
+import 'config/app_config.dart';
 
 class ViewerScreen extends StatefulWidget {
-  const ViewerScreen({super.key});
+  final String roomId;
+  final String serverUrl;
+  final String token;
+
+  const ViewerScreen({
+    super.key,
+    required this.roomId,
+    required this.serverUrl,
+    required this.token,
+  });
 
   @override
   State<ViewerScreen> createState() => _ViewerScreenState();
 }
 
 class _ViewerScreenState extends State<ViewerScreen> {
-  // Default to localhost for signaling, but the LAN IP for media will be auto-discovered.
-  final _server = TextEditingController(text: 'ws://localhost:3001');
-  final _roomId = TextEditingController(text: 'room1');
-  final _token = TextEditingController();
-  final _lanIp = TextEditingController(); // Leave empty for auto-discovery
-  final _turnUser = TextEditingController(text: 'localuser');
-  final _turnPass = TextEditingController(text: 'localpass');
-
   ViewerController? _controller;
-  bool _initialized = false;
   bool _isWatching = false;
-
-  Future<void> _init() async {
-    String finalLanIp = _lanIp.text.trim();
-
-    // Auto-discovery logic: if LAN IP is empty, fetch it from the server's health check
-    if (finalLanIp.isEmpty) {
-      try {
-        final uri = Uri.parse(_server.text.replaceFirst('ws', 'http'));
-        final healthUri = Uri(scheme: uri.scheme, host: uri.host, port: 3000, path: '/health');
-        
-        print('[Viewer] Attempting IP auto-discovery from $healthUri...');
-        final response = await http.get(healthUri).timeout(const Duration(seconds: 3));
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          finalLanIp = data['announcedIp'] ?? '';
-          print('[Viewer] Auto-discovered LAN IP: $finalLanIp');
-          if (mounted) setState(() => _lanIp.text = finalLanIp);
-        }
-      } catch (e) {
-        print('[Viewer] Auto-discovery failed: $e. Falling back to localhost.');
-        finalLanIp = '127.0.0.1';
-      }
-    }
-
-    _controller = ViewerController(
-      config: AppConfig(wsUrl: _server.text, roomId: _roomId.text, jwtToken: _token.text),
-      lanIp: finalLanIp,
-      turnUsername: _turnUser.text,
-      turnPassword: _turnPass.text,
-    );
-    await _controller!.initialize();
-    setState(() => _initialized = true);
-  }
 
   @override
   void dispose() {
@@ -66,97 +36,230 @@ class _ViewerScreenState extends State<ViewerScreen> {
     super.dispose();
   }
 
+  Future<void> _startWatching() async {
+    print('[DEBUG] UI: _startWatching sequence started');
+
+    _controller = ViewerController(
+      config: AppConfig(
+        wsUrl: widget.serverUrl, 
+        roomId: widget.roomId, 
+        jwtToken: widget.token
+      ),
+      lanIp: '127.0.0.1', // Hardcoded for local prototype stability
+      turnUsername: 'localuser',
+      turnPassword: 'localpass',
+    );
+
+    // CRITICAL: Refresh UI immediately so StreamBuilder binds to the new controller's stream
+    if (mounted) setState(() {});
+    print('[DEBUG] UI: ViewerController created and UI notified.');
+
+    await _controller!.initialize();
+    await _controller!.watch();
+    if (mounted) setState(() => _isWatching = true);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final renderer = _controller?.remoteRenderer;
     return Scaffold(
-      appBar: AppBar(title: const Text('Viewer')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          TextField(controller: _server, decoration: const InputDecoration(labelText: 'Server URL (ws://...)')),
-          const SizedBox(height: 8),
-          TextField(controller: _roomId, decoration: const InputDecoration(labelText: 'Room ID')),
-          const SizedBox(height: 8),
-          TextField(controller: _token, decoration: const InputDecoration(labelText: 'JWT Token')),
-          const SizedBox(height: 8),
-          TextField(controller: _lanIp, decoration: const InputDecoration(labelText: 'LAN IP')),
-          const SizedBox(height: 8),
-          TextField(controller: _turnUser, decoration: const InputDecoration(labelText: 'TURN Username')),
-          const SizedBox(height: 8),
-          TextField(controller: _turnPass, decoration: const InputDecoration(labelText: 'TURN Password')),
-          const SizedBox(height: 12),
-          if (renderer != null && _isWatching)
-            // Show video immediately once Watch is clicked — RTCVideoView renders
-            // black until ICE media flows, then switches to live video automatically.
-            SizedBox(
-              height: 240,
-              child: RTCVideoView(
-                renderer,
-                objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+      backgroundColor: Colors.black,
+      body: StreamBuilder<ViewerState>(
+        stream: _controller?.states,
+        initialData: _controller?.state ?? ViewerState.initial(),
+        builder: (context, snapshot) {
+          final state = snapshot.data!;
+          final isActiveSpeaker = state.activeSpeakerPeerId != null;
+          
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: _isWatching && _controller?.remoteRenderer != null
+                    ? AnimatedContainer(
+                        duration: const Duration(milliseconds: 500),
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: isActiveSpeaker ? AppTheme.primary.withOpacity(0.5) : Colors.transparent,
+                            width: 4,
+                          ),
+                        ),
+                        child: Stack(
+                          children: [
+                            RTCVideoView(
+                              _controller!.remoteRenderer,
+                              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                            ),
+                            Positioned.fill(
+                              child: Opacity(
+                                opacity: 0.01, // Nearly invisible but guarantees DOM rendering
+                                child: IgnorePointer(
+                                  child: RTCVideoView(_controller!.remoteAudioRenderer),
+                                ),
+                              ),
+                            ),
+                            // 1. Audio Pulse Overlay
+                            Positioned(
+                              bottom: 20,
+                              left: 20,
+                              child: _buildAudioPulse(state),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Container(
+                        color: AppTheme.background,
+                        child: Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(FontAwesomeIcons.play, color: Colors.white24, size: 64),
+                              const SizedBox(height: 24),
+                              if (state.loading)
+                                const CircularProgressIndicator(color: AppTheme.primary)
+                              else
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 48),
+                                  child: CrimsonButton(
+                                    text: 'Start Watching',
+                                    onPressed: _startWatching,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
               ),
-            )
-          else
-            SizedBox(
-              height: 240,
-              child: Center(
-                child: Text(
-                  _initialized ? 'Click Watch to start streaming' : 'Initialize viewer',
-                  style: const TextStyle(color: Colors.grey),
-                ),
-              ),
-            ),
 
-          const SizedBox(height: 12),
-          ElevatedButton(onPressed: _initialized ? null : _init, child: const Text('Initialize')),
-          const SizedBox(height: 8),
-          ElevatedButton(
-            onPressed: !_initialized || _isWatching ? null : () async {
-              try {
-                setState(() => _isWatching = true);
-                await _controller!.watch();
-                if (mounted) setState(() {}); 
-              } catch (e) {
-                if (mounted) setState(() => _isWatching = false);
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Watch failed: $e')));
-              }
-            },
-            child: const Text('Watch'),
-          ),
-          const SizedBox(height: 16),
-          if (_controller != null)
-            StreamBuilder<ViewerState>(
-              stream: _controller!.states,
-              initialData: _controller!.state,
-              builder: (context, snapshot) {
-                final state = snapshot.data ?? ViewerState.initial();
-                final remote = _controller!.remoteMedia;
-                return Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Connected: ${state.connected}'),
-                        Text('Loading: ${state.loading}'),
-                        Text('Error: ${state.error ?? "None"}'),
-                        const SizedBox(height: 8),
-                        const Text('Discovered Producers:'),
-                        for (final producer in state.producers)
-                          Text('- ${producer.kind} (${producer.producerId})'),
-                        const SizedBox(height: 8),
-                        const Text('Active Consumers:'),
-                        for (final consumer in remote.consumers)
-                          Text('- ${consumer.kind} (${consumer.consumerId})'),
-                      ],
+              if (_isWatching) ...[
+                Positioned(
+                  top: 60,
+                  left: 20,
+                  right: 20,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GlassCard(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Row(
+                          children: [
+                            const Icon(FontAwesomeIcons.userGroup, color: Colors.white70, size: 14),
+                            const SizedBox(width: 8),
+                            Text('${state.viewerCount}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                      const StatusBadge(label: 'LIVE', color: AppTheme.primary),
+                    ],
+                  ),
+                ),
+                
+                Positioned(
+                  bottom: 40,
+                  left: 20,
+                  right: 20,
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: GlassCard(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              borderRadius: BorderRadius.circular(16),
+                              child: const Text('Send a message...', style: TextStyle(color: Colors.white38)),
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          _buildActionCircle(Icons.favorite_border, Colors.pinkAccent),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                
+                if (isActiveSpeaker)
+                  Positioned(
+                    top: 120,
+                    right: 20,
+                    child: GlassCard(
+                      blur: 20,
+                      opacity: 0.2,
+                      padding: const EdgeInsets.all(8),
+                      borderRadius: BorderRadius.circular(12),
+                      child: const Column(
+                        children: [
+                          Icon(Icons.volume_up, color: AppTheme.primary, size: 16),
+                          SizedBox(height: 4),
+                          Text('SPEAKING', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppTheme.primary)),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              },
+              ],
+
+              Positioned(
+                top: 50,
+                left: 20,
+                child: IconButton(
+                  icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ),
+              
+              if (state.error != null)
+                Positioned(
+                  bottom: 120,
+                  left: 20,
+                  right: 20,
+                  child: GlassCard(
+                    opacity: 0.2,
+                    child: Text('Error: ${state.error}', style: const TextStyle(color: Colors.redAccent)),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildAudioPulse(ViewerState state) {
+    // Show indicator if ANY broadcaster is speaking
+    final isDetected = state.peerVolumes.values.any((v) => v > 0.08);
+    
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      borderRadius: BorderRadius.circular(20),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.volume_up, 
+            color: isDetected ? Colors.greenAccent : Colors.white24,
+            size: 16,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            isDetected ? 'AUDIO LIVE' : 'WAITING FOR AUDIO',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              color: isDetected ? Colors.greenAccent : Colors.white24,
             ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildActionCircle(IconData icon, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.1),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Icon(icon, color: color, size: 24),
     );
   }
 }
