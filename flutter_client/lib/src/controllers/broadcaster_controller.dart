@@ -177,7 +177,6 @@ class BroadcasterController {
       // 6. Sequential Produce: Spaced out to prevent negotiation race conditions in Chrome
       if (_localStream != null) {
         for (final track in _localStream!.getTracks()) {
-          print('[DEBUG] BroadcasterController: Signaling ${track.kind} track...');
           _sendTransport!.produce(
             track: track,
             stream: _localStream!,
