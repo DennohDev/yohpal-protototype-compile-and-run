@@ -297,11 +297,12 @@ class ViewerController {
         };
 
         if (track.kind == 'audio') {
+          track.enabled = true; // Ensure the track is enabled
           await _globalAudioStream!.addTrack(track);
-          // If this is the very first track, bind the stream to spin up the HTML element.
-          if (remoteAudioRenderer.srcObject != _globalAudioStream) {
-            remoteAudioRenderer.srcObject = _globalAudioStream;
-          }
+          // Force HTML audio element to re-bind and play the updated stream
+          remoteAudioRenderer.srcObject = null;
+          remoteAudioRenderer.srcObject = _globalAudioStream;
+          remoteAudioRenderer.muted = false;
         } else if (track.kind == 'video') {
           // HTML5 Video Elements CANNOT natively mix multiple video tracks.
           // They will corrupt and render black. We must prune older/ghost video tracks first!
