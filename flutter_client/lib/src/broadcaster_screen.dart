@@ -93,15 +93,26 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
                 child: _controller?.localRenderer != null
                     ? Stack(
                     children: [
-                      RTCVideoView(
-                        _controller!.localRenderer,
-                        mirror: true,
-                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                      ),
-                      if (!_isCameraOn)
-                        const Center(
-                          child: Icon(Icons.person, size: 160, color: Colors.white24),
+                      Positioned.fill(
+                        child: AnimatedOpacity(
+                          opacity: _isCameraOn ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 300),
+                          child: RTCVideoView(
+                            _controller!.localRenderer,
+                            mirror: true,
+                            objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                          ),
                         ),
+                      ),
+                      Positioned.fill(
+                        child: AnimatedOpacity(
+                          opacity: !_isCameraOn ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 300),
+                          child: const Center(
+                            child: Icon(Icons.person, size: 160, color: Colors.white24),
+                          ),
+                        ),
+                      ),
                     ],
                   )
                     : Container(
