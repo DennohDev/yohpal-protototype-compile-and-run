@@ -98,12 +98,10 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
                         mirror: true,
                         objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                       ),
-                      // 1. Audio Pulse Overlay
-                      Positioned(
-                        bottom: 150,
-                        left: 20,
-                        child: _buildVoicePulse(state.volumeLevel),
-                      ),
+                      if (!_isCameraOn)
+                        const Center(
+                          child: Icon(Icons.person, size: 160, color: Colors.white24),
+                        ),
                     ],
                   )
                     : Container(
@@ -180,22 +178,13 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
                         ),
                       ),
                     const SizedBox(height: 20),
-                    // Voice Visualizer Pulse
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.graphic_eq, size: 14, color: AppTheme.primary),
-                        const SizedBox(width: 10),
-                        _buildVoicePulse(state.volumeLevel),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
                         _buildCircularControl(
                           icon: _isMicOn ? Icons.mic_none : Icons.mic_off,
                           isActive: _isMicOn,
+                          volumeLevel: _isMicOn ? state.volumeLevel : 0.0,
                           onTap: () {
                             setState(() => _isMicOn = !_isMicOn);
                             _controller?.toggleMic(_isMicOn);
@@ -233,33 +222,27 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
     );
   }
 
-  Widget _buildVoicePulse(double level) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 100),
-      height: 4,
-      width: 100 * level.clamp(0.1, 1.0),
-      decoration: BoxDecoration(
-        color: level > 0.1 ? AppTheme.primary : Colors.white24,
-        borderRadius: BorderRadius.circular(2),
-        boxShadow: [
-          if (level > 0.1)
-            BoxShadow(
-              color: AppTheme.primary.withOpacity(0.5),
-              blurRadius: 10,
-              spreadRadius: 2,
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCircularControl({required IconData icon, required bool isActive, required VoidCallback onTap}) {
+  Widget _buildCircularControl({required IconData icon, required bool isActive, required VoidCallback onTap, double volumeLevel = 0.0}) {
     return GestureDetector(
       onTap: onTap,
-      child: GlassCard(
-        padding: const EdgeInsets.all(16),
-        borderRadius: BorderRadius.circular(50),
-        child: Icon(icon, color: isActive ? Colors.white : Colors.redAccent, size: 24),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            if (volumeLevel > 0.1)
+              BoxShadow(
+                color: AppTheme.primary.withOpacity((volumeLevel * 0.8).clamp(0.0, 0.8)),
+                blurRadius: 30 * volumeLevel,
+                spreadRadius: 15 * volumeLevel,
+              ),
+          ],
+        ),
+        child: GlassCard(
+          padding: const EdgeInsets.all(16),
+          borderRadius: BorderRadius.circular(50),
+          child: Icon(icon, color: isActive ? Colors.white : Colors.redAccent, size: 24),
+        ),
       ),
     );
   }

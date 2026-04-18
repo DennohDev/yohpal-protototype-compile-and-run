@@ -310,10 +310,9 @@ class ViewerController {
             await _globalVideoStream!.removeTrack(existing);
           }
           await _globalVideoStream!.addTrack(track);
-          // If this is the very first track, bind the stream to spin up the HTML element.
-          if (remoteRenderer.srcObject != _globalVideoStream) {
-            remoteRenderer.srcObject = _globalVideoStream;
-          }
+          // Force HTML video element to re-bind and render the updated stream
+          remoteRenderer.srcObject = null;
+          remoteRenderer.srcObject = _globalVideoStream;
         }
       }
       print('[VIEWER consume] Done. renderer.srcObject=${remoteRenderer.srcObject} renderVideo=${remoteRenderer.value.renderVideo}');
