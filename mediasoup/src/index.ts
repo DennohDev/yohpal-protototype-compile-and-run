@@ -234,6 +234,20 @@ wss.on("connection", (ws) => {
         return peer.send("consumerResumed", requestId, { consumerId: consumer.id });
       }
 
+      if (action === "pauseProducer") {
+        const producer = peer.getProducer(data.producerId);
+        if (!producer) return peer.send("error", requestId, { message: "Producer not found" });
+        await producer.pause();
+        return peer.send("producerPaused", requestId, { producerId: producer.id });
+      }
+
+      if (action === "resumeProducer") {
+        const producer = peer.getProducer(data.producerId);
+        if (!producer) return peer.send("error", requestId, { message: "Producer not found" });
+        await producer.resume();
+        return peer.send("producerResumed", requestId, { producerId: producer.id });
+      }
+
       if (action === "leaveRoom") {
         ws.close();
         return;

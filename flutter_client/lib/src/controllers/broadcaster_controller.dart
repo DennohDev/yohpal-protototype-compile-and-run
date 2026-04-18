@@ -204,6 +204,16 @@ class BroadcasterController {
         track.enabled = enabled;
       }
     }
+
+    if (_signaling != null && _signaling!.isConnected) {
+      final audioProducer = _producers.where((p) => p.kind == 'audio').firstOrNull;
+      if (audioProducer != null) {
+        final action = enabled ? 'resumeProducer' : 'pauseProducer';
+        await _signaling!.request(action, {'producerId': audioProducer.id}).catchError((e) {
+          print('[ERROR] Server-side audio mute failed: $e');
+        });
+      }
+    }
   }
 
   Future<void> toggleCamera(bool enabled) async {
@@ -211,6 +221,16 @@ class BroadcasterController {
     if (_localStream != null) {
       for (final track in _localStream!.getVideoTracks()) {
         track.enabled = enabled;
+      }
+    }
+
+    if (_signaling != null && _signaling!.isConnected) {
+      final videoProducer = _producers.where((p) => p.kind == 'video').firstOrNull;
+      if (videoProducer != null) {
+        final action = enabled ? 'resumeProducer' : 'pauseProducer';
+        await _signaling!.request(action, {'producerId': videoProducer.id}).catchError((e) {
+          print('[ERROR] Server-side video mute failed: $e');
+        });
       }
     }
   }
