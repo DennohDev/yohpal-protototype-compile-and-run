@@ -285,6 +285,12 @@ wss.on("connection", (ws) => {
         const producer = peer.getProducer(data.producerId);
         if (!producer) return peer.send("error", requestId, { message: "Producer not found" });
         await producer.pause();
+        
+        room.broadcast("producerPaused", { 
+          producerId: producer.id, 
+          peerId: peer.id 
+        }, peer.id);
+
         return peer.send("producerPaused", requestId, { producerId: producer.id });
       }
 
@@ -292,6 +298,12 @@ wss.on("connection", (ws) => {
         const producer = peer.getProducer(data.producerId);
         if (!producer) return peer.send("error", requestId, { message: "Producer not found" });
         await producer.resume();
+
+        room.broadcast("producerResumed", { 
+          producerId: producer.id, 
+          peerId: peer.id 
+        }, peer.id);
+
         return peer.send("producerResumed", requestId, { producerId: producer.id });
       }
 

@@ -158,6 +158,16 @@ class ViewerController {
               });
             }
           }
+        } else if (event.action == 'producerPaused') {
+          final producerId = event.data['producerId'] as String?;
+          if (producerId != null) {
+            _updateProducerPaused(producerId, true);
+          }
+        } else if (event.action == 'producerResumed') {
+          final producerId = event.data['producerId'] as String?;
+          if (producerId != null) {
+            _updateProducerPaused(producerId, false);
+          }
         }
       });
 
@@ -402,8 +412,18 @@ class ViewerController {
       await _signaling?.close();
       _emit(ViewerState.initial());
     } catch (e) {
-      // Cleanup failed but ensured state is reset
-       _emit(ViewerState.initial());
+      _emit(ViewerState.initial());
     }
+  }
+
+  void _updateProducerPaused(String producerId, bool paused) {
+    print('[VIEWER] Updating producer $producerId paused=$paused');
+    final updatedProducers = _state.producers.map((p) {
+      if (p.producerId == producerId) {
+        return p.copyWith(paused: paused);
+      }
+      return p;
+    }).toList();
+    _emit(_state.copyWith(producers: updatedProducers));
   }
 }

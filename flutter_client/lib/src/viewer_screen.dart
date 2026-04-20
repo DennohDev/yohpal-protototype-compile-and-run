@@ -88,10 +88,29 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         ),
                         child: Stack(
                           children: [
-                            RTCVideoView(
-                              _controller!.remoteRenderer,
-                              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                            ),
+                            if (state.producers.any((p) => p.kind == 'video' && p.paused))
+                              Center(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    GlassCard(
+                                      padding: const EdgeInsets.all(24),
+                                      borderRadius: BorderRadius.circular(40),
+                                      child: const FaIcon(FontAwesomeIcons.videoSlash, color: Colors.white, size: 40),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Text(
+                                      'Camera is off',
+                                      style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              RTCVideoView(
+                                _controller!.remoteRenderer,
+                                objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                              ),
                             Positioned.fill(
                               child: Opacity(
                                 opacity: 0.01,
