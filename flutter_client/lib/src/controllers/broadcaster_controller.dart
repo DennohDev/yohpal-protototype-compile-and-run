@@ -260,6 +260,115 @@ class BroadcasterController {
     }
   }
 
+  Future<void> switchCamera() async {
+    if (_state.isScreenSharing) {
+      print('[DEBUG] BroadcasterController: Cannot switch camera while screen sharing.');
+      return;
+    }
+    
+    final newFront = !_state.isFrontCamera;
+    print('[DEBUG] BroadcasterController: Switching camera. New isFront=$newFront');
+    
+    try {
+      final newStream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {'facingMode': newFront ? 'user' : 'environment'}
+      });
+      
+      final newTrack = newStream.getVideoTracks().first;
+      final videoProducer = _producers.where((p) => p.kind == 'video').firstOrNull;
+      
+      if (videoProducer != null) {
+        // CLOSE and RE-CREATE pattern for reliable visibility
+        print('[DEBUG] BroadcasterController: Closing old camera producer: ${videoProducer.id}');
+        await _signaling!.request('closeProducer', {'producerId': videoProducer.id});
+        videoProducer.close();
+        _producers.remove(videoProducer);
+
+        // PRODUCE the new track
+        print('[DEBUG] BroadcasterController: Producing new camera track (Front: $newFront)...');
+        _sendTransport!.produce(
+          track: newTrack,
+          stream: newStream,
+          source: 'camera',
+          appData: {'peerId': 'local-user', 'trackKind': 'video', 'source': 'camera'},
+        );
+      }
+      
+      // Update local stream and renderer
+      final oldTracks = _localStream?.getVideoTracks() ?? [];
+      for (final t in oldTracks) {
+        t.stop();
+        _localStream?.removeTrack(t);
+      }
+      _localStream?.addTrack(newTrack);
+      localRenderer.srcObject = _localStream;
+      
+      _emit(_state.copyWith(isFrontCamera: newFront));
+    } catch (e) {
+      print('[ERROR] BroadcasterController: switchCamera Error: $e');
+    }
+  }
+
+  Future<void> toggleScreenSharing() async {
+    final nowSharing = !_state.isScreenSharing;
+    print('[DEBUG] BroadcasterController: Toggling screen share to $nowSharing');
+    
+    try {
+      MediaStream? newStream;
+      if (nowSharing) {
+        newStream = await navigator.mediaDevices.getDisplayMedia({
+          'video': true,
+          'audio': false
+        });
+      } else {
+        newStream = await navigator.mediaDevices.getUserMedia({
+          'audio': false,
+          'video': {'facingMode': _state.isFrontCamera ? 'user' : 'environment'}
+        });
+      }
+      
+      final newTrack = newStream.getVideoTracks().first;
+      final videoProducer = _producers.where((p) => p.kind == 'video').firstOrNull;
+      
+      if (videoProducer != null) {
+        // CLOSE and RE-CREATE pattern for reliable visibility
+        print('[DEBUG] BroadcasterController: Closing old video producer: ${videoProducer.id}');
+        await _signaling!.request('closeProducer', {'producerId': videoProducer.id});
+        videoProducer.close();
+        _producers.remove(videoProducer);
+
+        // PRODUCE the new track as a fresh stream
+        print('[DEBUG] BroadcasterController: Producing new ${nowSharing ? "SCREEN" : "CAMERA"} track...');
+        _sendTransport!.produce(
+          track: newTrack,
+          stream: newStream,
+          source: nowSharing ? 'screen' : 'camera',
+          appData: {'peerId': 'local-user', 'trackKind': 'video', 'source': nowSharing ? 'screen' : 'camera'},
+        );
+      }
+      
+      // Update local stream and renderer
+      final oldTracks = _localStream?.getVideoTracks() ?? [];
+      for (final t in oldTracks) {
+        t.stop();
+        _localStream?.removeTrack(t);
+      }
+      _localStream?.addTrack(newTrack);
+      localRenderer.srcObject = _localStream;
+      
+      _emit(_state.copyWith(isScreenSharing: nowSharing));
+      
+      // Listen for "Stop Sharing" button in browser UI
+      newTrack.onEnded = () {
+        if (_state.isScreenSharing) toggleScreenSharing();
+      };
+      
+    } catch (e) {
+      print('[ERROR] BroadcasterController: toggleScreenSharing Error: $e');
+    }
+  }
+
 
   void sendChatMessage(String message) {
     if (_signaling == null || !_signaling!.isConnected) {

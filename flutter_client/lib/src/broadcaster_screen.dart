@@ -259,7 +259,21 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
                             _controller?.toggleMic(_isMicOn);
                           },
                         ),
+                        
+                        _buildCircularControl(
+                          icon: state.isFrontCamera ? Icons.camera_front : Icons.camera_rear,
+                          isActive: true,
+                          onTap: () => _controller?.switchCamera(),
+                        ),
+
                         _buildLiveButton(state),
+
+                        _buildCircularControl(
+                          icon: state.isScreenSharing ? Icons.stop_screen_share_outlined : Icons.screen_share_outlined,
+                          isActive: state.isScreenSharing,
+                          onTap: () => _controller?.toggleScreenSharing(),
+                        ),
+
                         _buildCircularControl(
                           icon: _isCameraOn ? Icons.videocam_outlined : Icons.videocam_off_outlined,
                           isActive: _isCameraOn,

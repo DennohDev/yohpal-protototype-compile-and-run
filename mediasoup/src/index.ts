@@ -307,6 +307,21 @@ wss.on("connection", (ws) => {
         return peer.send("producerResumed", requestId, { producerId: producer.id });
       }
 
+      if (action === "closeProducer") {
+        const producer = peer.getProducer(data.producerId);
+        if (!producer) return peer.send("error", requestId, { message: "Producer not found" });
+        
+        producer.close();
+        peer.removeProducer(producer.id);
+        
+        room.broadcast("producerClosed", { 
+          producerId: producer.id, 
+          peerId: peer.id 
+        }, peer.id);
+
+        return peer.send("producerClosed", requestId, { producerId: producer.id });
+      }
+
       if (action === "leaveRoom") {
         ws.close();
         return;
@@ -334,6 +349,14 @@ wss.on("connection", (ws) => {
           rooms.delete(roomId);
         } else {
           room.broadcast("viewerCount", { roomId: room.id, count: room.peers.size });
+          
+          // Notify others about all producers this peer was broadcasting
+          peer.producers.forEach(producer => {
+            room.broadcast("producerClosed", { 
+              producerId: producer.id, 
+              peerId: peer.id 
+            }, peer.id);
+          });
         }
       }
     }

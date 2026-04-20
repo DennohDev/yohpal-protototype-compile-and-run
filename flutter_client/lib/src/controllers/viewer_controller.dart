@@ -168,6 +168,11 @@ class ViewerController {
           if (producerId != null) {
             _updateProducerPaused(producerId, false);
           }
+        } else if (event.action == 'producerClosed') {
+          final producerId = event.data['producerId'] as String?;
+          if (producerId != null) {
+            _handleProducerClosed(producerId);
+          }
         }
       });
 
@@ -424,6 +429,23 @@ class ViewerController {
       }
       return p;
     }).toList();
+    _emit(_state.copyWith(producers: updatedProducers));
+  }
+
+  void _handleProducerClosed(String producerId) {
+    print('[VIEWER] Producer closed: $producerId');
+    
+    // Find and close the consumer
+    final consumerIndex = _consumers.indexWhere((c) => c.producerId == producerId);
+    if (consumerIndex != -1) {
+      final consumer = _consumers.removeAt(consumerIndex);
+      consumer.close();
+      _consumedProducerIds.remove(producerId);
+      print('[VIEWER] Consumer closed for producer: $producerId');
+    }
+
+    // Update UI state
+    final updatedProducers = _state.producers.where((p) => p.producerId != producerId).toList();
     _emit(_state.copyWith(producers: updatedProducers));
   }
 }

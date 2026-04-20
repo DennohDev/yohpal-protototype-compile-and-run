@@ -22,11 +22,11 @@ export class Peer {
   public ws: WebSocket;
   public state: PeerState;
   
-  private transports: Map<string, WebRtcTransport> = new Map();
-  private producers: Map<string, Producer> = new Map();
-  private consumers: Map<string, Consumer> = new Map();
-  private dataProducers: Map<string, DataProducer> = new Map();
-  private dataConsumers: Map<string, DataConsumer> = new Map();
+  public transports: Map<string, WebRtcTransport> = new Map();
+  public producers: Map<string, Producer> = new Map();
+  public consumers: Map<string, Consumer> = new Map();
+  public dataProducers: Map<string, DataProducer> = new Map();
+  public dataConsumers: Map<string, DataConsumer> = new Map();
 
   constructor(peerId: string, ws: WebSocket) {
     this.id = peerId;
@@ -52,12 +52,20 @@ export class Peer {
     return this.transports.get(transportId);
   }
 
+  public removeTransport(transportId: string) {
+    this.transports.delete(transportId);
+  }
+
   public addProducer(producer: Producer) {
     this.producers.set(producer.id, producer);
   }
 
   public getProducer(producerId: string) {
     return this.producers.get(producerId);
+  }
+
+  public removeProducer(producerId: string) {
+    this.producers.delete(producerId);
   }
 
   public addConsumer(consumer: Consumer) {
@@ -68,6 +76,10 @@ export class Peer {
     return this.consumers.get(consumerId);
   }
 
+  public removeConsumer(consumerId: string) {
+    this.consumers.delete(consumerId);
+  }
+
   public addDataProducer(dataProducer: DataProducer) {
     this.dataProducers.set(dataProducer.id, dataProducer);
   }
@@ -76,12 +88,20 @@ export class Peer {
     return this.dataProducers.get(dataProducerId);
   }
 
+  public removeDataProducer(dataProducerId: string) {
+    this.dataProducers.delete(dataProducerId);
+  }
+
   public addDataConsumer(dataConsumer: DataConsumer) {
     this.dataConsumers.set(dataConsumer.id, dataConsumer);
   }
 
   public getDataConsumer(dataConsumerId: string) {
     return this.dataConsumers.get(dataConsumerId);
+  }
+
+  public removeDataConsumer(dataConsumerId: string) {
+    this.dataConsumers.delete(dataConsumerId);
   }
 
   public serializeProducers() {

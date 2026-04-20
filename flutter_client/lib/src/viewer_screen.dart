@@ -165,7 +165,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
                           ],
                         ),
                       ),
-                      const StatusBadge(label: 'LIVE', color: AppTheme.primary),
+                      Row(
+                        children: [
+                          if (state.producers.any((p) => p.kind == 'audio' && p.paused))
+                            const Padding(
+                              padding: EdgeInsets.only(right: 8),
+                              child: StatusBadge(label: 'MUTED', color: Colors.orange),
+                            ),
+                          const StatusBadge(label: 'LIVE', color: AppTheme.primary),
+                        ],
+                      ),
                     ],
                   ),
                 ),
