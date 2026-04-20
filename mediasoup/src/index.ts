@@ -224,7 +224,54 @@ wss.on("connection", (ws) => {
           await room.bot.consumeData(dataProducer, peer);
         }
 
+        // Broadcast new DataProducer to all other peers in the room
+        room.broadcast("newDataProducer", {
+          dataProducerId: dataProducer.id,
+          peerId: peer.id,
+          label: dataProducer.label,
+          protocol: dataProducer.protocol
+        }, peer.id);
+
         return peer.send("dataProduced", requestId, { dataProducerId: dataProducer.id });
+      }
+
+      if (action === "consumeData") {
+        const transport = peer.getTransport(data.transportId);
+        if (!transport) return peer.send("error", requestId, { message: "Transport not found" });
+
+        let targetDataProducer;
+        for (const p of room.peers.values()) {
+          targetDataProducer = p.getDataProducer(data.dataProducerId);
+          if (targetDataProducer) break;
+        }
+
+        if (!targetDataProducer) return peer.send("error", requestId, { message: "DataProducer not found" });
+
+        const dataConsumer = await transport.consumeData({
+          dataProducerId: targetDataProducer.id
+        });
+        peer.addDataConsumer(dataConsumer);
+
+        return peer.send("dataConsumed", requestId, {
+          dataConsumerId: dataConsumer.id,
+          dataProducerId: targetDataProducer.id,
+          sctpStreamParameters: dataConsumer.sctpStreamParameters,
+          label: dataConsumer.label,
+          protocol: dataConsumer.protocol
+        });
+      }
+
+      if (action === "chatMessage") {
+        const { text, senderName } = data || {};
+        if (!text) return peer.send("error", requestId, { message: "Missing text" });
+        // Relay to every peer in the room (including back to sender for confirmation)
+        room.broadcast("chatMessage", {
+          peerId: peer.id,
+          senderName: senderName ?? "Guest",
+          text,
+          timestamp: Date.now()
+        });
+        return peer.send("chatSent", requestId, { ok: true });
       }
 
       if (action === "resumeConsumer") {

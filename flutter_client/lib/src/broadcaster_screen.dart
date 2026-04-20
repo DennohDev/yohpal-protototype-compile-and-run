@@ -31,6 +31,8 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
   bool _isMicOn = true;
   bool _isCameraOn = true;
   final List<String> _uiLogs = [];
+  final TextEditingController _chatInputCtrl = TextEditingController();
+  final ScrollController _chatScrollCtrl = ScrollController();
 
   void _addUiLog(String msg) {
     print(msg);
@@ -40,6 +42,8 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
   @override
   void dispose() {
     _controller?.stop();
+    _chatInputCtrl.dispose();
+    _chatScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -166,28 +170,82 @@ class _BroadcasterScreenState extends State<BroadcasterScreen> {
                 right: 20,
                 child: Column(
                   children: [
-                    if (isLive)
+                    if (isLive) ...[                     
+                      // --- Live Chat Log ---
                       SizedBox(
-                        height: 120,
-                        child: ListView.builder(
-                          itemCount: 1,
-                          reverse: true,
-                          itemBuilder: (context, index) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8.0),
-                            child: Row(
-                              children: [
-                                const CircleAvatar(radius: 12, backgroundColor: AppTheme.primary, child: Text('Y', style: TextStyle(fontSize: 10))),
-                                const SizedBox(width: 8),
-                                GlassCard(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: const Text('Stream is live and healthy!', style: TextStyle(fontSize: 12)),
+                        height: 140,
+                        child: Builder(builder: (ctx) {
+                          final msgs = _controller?.chatMessages ?? [];
+                          if (msgs.isEmpty) {
+                            return const Center(
+                              child: Text('Chat will appear here...', style: TextStyle(color: Colors.white24, fontSize: 12)),
+                            );
+                          }
+                          return ListView.builder(
+                            controller: _chatScrollCtrl,
+                            reverse: true,
+                            itemCount: msgs.length,
+                            itemBuilder: (ctx, i) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const CircleAvatar(radius: 10, backgroundColor: AppTheme.primary, child: Text('Y', style: TextStyle(fontSize: 8))),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: GlassCard(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Text(msgs[i], style: const TextStyle(fontSize: 12)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 10),
+                      // --- Chat Input ---
+                      Row(
+                        children: [
+                          Expanded(
+                            child: GlassCard(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                              borderRadius: BorderRadius.circular(16),
+                              child: TextField(
+                                controller: _chatInputCtrl,
+                                style: const TextStyle(color: Colors.white, fontSize: 13),
+                                decoration: const InputDecoration(
+                                  hintText: 'Say something...',
+                                  hintStyle: TextStyle(color: Colors.white38),
+                                  border: InputBorder.none,
                                 ),
-                              ],
+                                onSubmitted: (v) {
+                                  if (v.trim().isEmpty) return;
+                                  _controller?.sendChatMessage(v.trim());
+                                  _chatInputCtrl.clear();
+                                },
+                              ),
                             ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () {
+                              final v = _chatInputCtrl.text.trim();
+                              if (v.isEmpty) return;
+                              _controller?.sendChatMessage(v);
+                              _chatInputCtrl.clear();
+                            },
+                            child: GlassCard(
+                              padding: const EdgeInsets.all(14),
+                              borderRadius: BorderRadius.circular(50),
+                              child: const Icon(Icons.send_rounded, color: AppTheme.primary, size: 20),
+                            ),
+                          ),
+                        ],
                       ),
+                    ],
                     const SizedBox(height: 20),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,

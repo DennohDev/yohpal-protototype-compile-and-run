@@ -8,6 +8,7 @@ class ViewerState {
   final String? activeSpeakerPeerId;
   final int viewerCount;
   final Map<String, double> peerVolumes;
+  final List<String> chatMessages;
 
   const ViewerState({
     required this.connected,
@@ -17,6 +18,7 @@ class ViewerState {
     this.activeSpeakerPeerId,
     this.viewerCount = 0,
     this.peerVolumes = const {},
+    this.chatMessages = const [],
   });
 
   factory ViewerState.initial() {
@@ -27,6 +29,7 @@ class ViewerState {
       producers: [],
       viewerCount: 0,
       peerVolumes: {},
+      chatMessages: [],
     );
   }
 
@@ -38,6 +41,7 @@ class ViewerState {
     String? activeSpeakerPeerId,
     int? viewerCount,
     Map<String, double>? peerVolumes,
+    List<String>? chatMessages,
   }) {
     return ViewerState(
       connected: connected ?? this.connected,
@@ -47,6 +51,7 @@ class ViewerState {
       activeSpeakerPeerId: activeSpeakerPeerId ?? this.activeSpeakerPeerId,
       viewerCount: viewerCount ?? this.viewerCount,
       peerVolumes: peerVolumes ?? this.peerVolumes,
+      chatMessages: chatMessages ?? this.chatMessages,
     );
   }
 }

@@ -36,6 +36,8 @@ class ViewerController {
 
   final Set<String> _consumedProducerIds = {};
   final List<Consumer> _consumers = [];
+  final List<ProducerInfo> _pendingProducers = [];
+  final List<String> _chatMessages = [];
 
   ViewerController({
     required this.config,
@@ -131,6 +133,31 @@ class ViewerController {
           _emit(_state.copyWith(connected: false, loading: false, error: 'Server connection closed'));
         } else if (event.action == 'error') {
           _emit(_state.copyWith(error: event.data['message'] as String?));
+        } else if (event.action == 'chatMessage') {
+          // Ignore our own echo since we optimistically add it as "You: "
+          if (event.data['peerId'] == _signaling?.peerId) return;
+
+          final text = event.data['text'] as String? ?? '';
+          final sender = event.data['senderName'] as String? ?? 'Guest';
+          if (text.isNotEmpty) {
+            _chatMessages.insert(0, '$sender: $text');
+            _emit(_state.copyWith(chatMessages: List.from(_chatMessages)));
+          }
+        } else if (event.action == 'newProducer') {
+          final producerId = event.data['producerId'] as String?;
+          final kind = event.data['kind'] as String? ?? '';
+          final peerId = event.data['peerId'] as String? ?? '';
+          if (producerId != null) {
+            final info = ProducerInfo(producerId: producerId, kind: kind, peerId: peerId);
+            if (_recvTransport == null) {
+              print('[VIEWER] Transport not ready, queuing producer: $producerId');
+              _pendingProducers.add(info);
+            } else {
+              _consumeInternal(info).catchError((e) {
+                print('[VIEWER] newProducer consumption failed: $e');
+              });
+            }
+          }
         }
       });
 
@@ -143,7 +170,9 @@ class ViewerController {
         throw TimeoutException('Join room request timed out');
       });
 
-      final routerRtpCapabilitiesMap = (joinResponse.data['rtpCapabilities'] as Map).cast<String, dynamic>();
+      final joinData = joinResponse.data as Map<String, dynamic>;
+      _signaling?.peerId = joinData['peerId'] as String?;
+      final routerRtpCapabilitiesMap = (joinData['rtpCapabilities'] as Map).cast<String, dynamic>();
 
       // 2. Initialize Device
       _device = Device();
@@ -203,9 +232,13 @@ class ViewerController {
 
       _emit(_state.copyWith(connected: true, loading: false, producers: producers, error: null));
 
-      for (final producer in producers) {
+      // 7. Process Initial and Pending Producers
+      final allToConsume = [...producers, ..._pendingProducers];
+      _pendingProducers.clear();
+      
+      for (final producer in allToConsume) {
         _consumeInternal(producer).catchError((e) {
-             _emit(_state.copyWith(error: 'Initial consumption failed: $e'));
+             print('[VIEWER] Initial consumption failed: $e');
         });
       }
     } catch (e) {
@@ -322,6 +355,22 @@ class ViewerController {
       rethrow;
     }
   }
+
+
+  void sendChatMessage(String message) {
+    if (_signaling == null || !_signaling!.isConnected) {
+      print('[VIEWER chat] Not connected, cannot send chat.');
+      return;
+    }
+    // Optimistically add locally
+    _chatMessages.insert(0, 'You: $message');
+    _emit(_state.copyWith(chatMessages: List.from(_chatMessages)));
+    _signaling!.request('chatMessage', {
+      'text': message,
+      'senderName': 'Viewer',
+    }).catchError((e) => print('[VIEWER chat] Send error: $e'));
+  }
+
 
   Future<void> stop() async {
     try {

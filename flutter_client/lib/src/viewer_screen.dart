@@ -29,10 +29,14 @@ class ViewerScreen extends StatefulWidget {
 class _ViewerScreenState extends State<ViewerScreen> {
   ViewerController? _controller;
   bool _isWatching = false;
+  final TextEditingController _chatInputCtrl = TextEditingController();
+  final ScrollController _chatScrollCtrl = ScrollController();
 
   @override
   void dispose() {
     _controller?.stop();
+    _chatInputCtrl.dispose();
+    _chatScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -90,17 +94,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
                             ),
                             Positioned.fill(
                               child: Opacity(
-                                opacity: 0.01, // Nearly invisible but guarantees DOM rendering
+                                opacity: 0.01,
                                 child: IgnorePointer(
                                   child: RTCVideoView(_controller!.remoteAudioRenderer),
                                 ),
                               ),
-                            ),
-                            // 1. Audio Pulse Overlay
-                            Positioned(
-                              bottom: 20,
-                              left: 20,
-                              child: _buildAudioPulse(state),
                             ),
                           ],
                         ),
@@ -154,23 +152,74 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 ),
                 
                 Positioned(
-                  bottom: 40,
-                  left: 20,
-                  right: 20,
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: GlassCard(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              borderRadius: BorderRadius.circular(16),
-                              child: const Text('Send a message...', style: TextStyle(color: Colors.white38)),
+                      // --- Chat Messages ---
+                      if (state.chatMessages.isNotEmpty)
+                        SizedBox(
+                          height: 140,
+                          child: ListView.builder(
+                            controller: _chatScrollCtrl,
+                            reverse: true,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            itemCount: state.chatMessages.length,
+                            itemBuilder: (ctx, i) => Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const CircleAvatar(radius: 10, backgroundColor: Color(0xFFE53935), child: Text('Y', style: TextStyle(fontSize: 8))),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: GlassCard(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Text(state.chatMessages[i], style: const TextStyle(fontSize: 12)),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 16),
-                          _buildActionCircle(Icons.favorite_border, Colors.pinkAccent),
-                        ],
+                        ),
+                      // --- Chat Input Row ---
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GlassCard(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                                borderRadius: BorderRadius.circular(16),
+                                child: TextField(
+                                  controller: _chatInputCtrl,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                                  decoration: const InputDecoration(
+                                    hintText: 'Send a message...',
+                                    hintStyle: TextStyle(color: Colors.white38),
+                                    border: InputBorder.none,
+                                  ),
+                                  onSubmitted: (v) {
+                                    if (v.trim().isEmpty) return;
+                                    _controller?.sendChatMessage(v.trim());
+                                    _chatInputCtrl.clear();
+                                  },
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildActionCircle(Icons.favorite_border, Colors.pinkAccent),
+                          ],
+                        ),
+                      ),
+                      // -- Audio Indicator --
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _buildAudioPulse(state),
                       ),
                     ],
                   ),

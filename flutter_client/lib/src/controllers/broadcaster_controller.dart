@@ -25,6 +25,10 @@ class BroadcasterController {
   StreamSubscription<SignalMessage>? _eventsSub;
 
   final List<Producer> _producers = [];
+
+  // Real-time Chat Log (WebSocket relay)
+  final List<String> _chatMessages = [];
+  List<String> get chatMessages => List.unmodifiable(_chatMessages);
   BroadcasterState _state = BroadcasterState.initial();
 
   BroadcasterController({
@@ -101,6 +105,16 @@ class BroadcasterController {
               }
             }
           }
+        } else if (event.action == 'chatMessage') {
+          // Ignore our own echo since we optimistically add it as "You: "
+          if (event.data['peerId'] == _signaling?.peerId) return;
+
+          final text = event.data['text'] as String? ?? '';
+          final sender = event.data['senderName'] as String? ?? 'Viewer';
+          if (text.isNotEmpty) {
+            _chatMessages.insert(0, '$sender: $text');
+            _emit(_state);
+          }
         }
       });
 
@@ -176,21 +190,33 @@ class BroadcasterController {
 
       // 6. Sequential Produce: Spaced out to prevent negotiation race conditions in Chrome
       if (_localStream != null) {
-        for (final track in _localStream!.getTracks()) {
-          _sendTransport!.produce(
-            track: track,
-            stream: _localStream!,
-            source: 'camera',
-            appData: {'peerId': 'local-user', 'trackKind': track.kind},
-          );
+        final tracks = _localStream!.getTracks();
+        print('[DEBUG] BroadcasterController: Found ${tracks.length} tracks in localStream.');
+        
+        for (final track in tracks) {
+          print('[DEBUG] BroadcasterController: Producing track: id=${track.id} kind=${track.kind}');
+          try {
+            _sendTransport!.produce(
+              track: track,
+              stream: _localStream!,
+              source: 'camera',
+              appData: {'peerId': 'local-user', 'trackKind': track.kind},
+            );
+            print('[DEBUG] BroadcasterController: produce() triggered for ${track.kind}');
+          } catch (e) {
+            print('[DEBUG] BroadcasterController: produce() Error for ${track.kind}: $e');
+          }
+          
           // Wait 1s between tracks to ensure Chrome's engine is ready for the next one
           await Future.delayed(const Duration(seconds: 1));
         }
       }
 
+      print('[DEBUG] BroadcasterController: Production loop finished. Total _producers=${_producers.length}');
       print('[DEBUG] BroadcasterController: All tracks produced. Going LIVE.');
       _emit(_state.copyWith(status: BroadcasterStatus.live));
     } catch (e) {
+      print('[DEBUG] BroadcasterController: goLive CATCH: $e');
       _emit(_state.copyWith(status: BroadcasterStatus.error, error: e.toString()));
       await stop();
     }
@@ -232,6 +258,21 @@ class BroadcasterController {
         });
       }
     }
+  }
+
+
+  void sendChatMessage(String message) {
+    if (_signaling == null || !_signaling!.isConnected) {
+      print('[DEBUG] BroadcasterController: Not connected, cannot send chat.');
+      return;
+    }
+    // Optimistically add locally — the server echos it back to all peers
+    _chatMessages.insert(0, 'You: $message');
+    _emit(_state);
+    _signaling!.request('chatMessage', {
+      'text': message,
+      'senderName': 'Broadcaster',
+    }).catchError((e) => print('[DEBUG] Chat send error: $e'));
   }
 
   Future<void> stop() async {
