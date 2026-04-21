@@ -9,8 +9,8 @@
 
 ## Docker stack
 - [ ] `docker compose up --build` succeeds
-- [ ] `https://<LAN_IP>/health` returns ok
-- [ ] WSS endpoint reachable at `wss://<LAN_IP>/ws`
+- [ ] `https://<LAN_IP>:9443/health` returns ok
+- [ ] WSS endpoint reachable at `wss://<LAN_IP>:9443/ws`
 - [ ] TURN reachable at `turn:<LAN_IP>:3478`
 
 ## Browser test client

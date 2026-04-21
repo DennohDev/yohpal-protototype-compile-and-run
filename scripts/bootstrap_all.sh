@@ -4,6 +4,8 @@ set -e
 echo "Bootstrapping local prototype"
 
 if command -v npm >/dev/null 2>&1; then
+  echo "Installing root dependencies..."
+  npm install
   (cd mediasoup && npm install || true)
 fi
 

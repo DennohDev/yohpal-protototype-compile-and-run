@@ -6,6 +6,6 @@
     "jsonwebtoken": "^9.0.0"
   },
   "scripts": {
-    "token": "node mediasoup/scripts/generate-token.js"
+    "token": "node scripts/mint-jwt.js"
   }
 }
