@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:mediasfu_mediasoup_client/mediasfu_mediasoup_client.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../config/app_config.dart';
 import '../signaling/signaling_client.dart';
 import '../signaling/signal_message.dart';
@@ -46,6 +47,20 @@ class BroadcasterController {
     _stateController.add(s);
   }
 
+  Future<void> _requestPermissions() async {
+    print('[DEBUG] BroadcasterController: Requesting permissions...');
+    
+    // On Web, these do nothing and return 'granted' usually via browser prompt
+    final cameraStatus = await Permission.camera.request();
+    final micStatus = await Permission.microphone.request();
+    
+    if (!cameraStatus.isGranted || !micStatus.isGranted) {
+      throw Exception('Camera or Microphone permission denied.');
+    }
+    
+    print('[DEBUG] BroadcasterController: Permissions GRANTED.');
+  }
+
   Future<void> initialize() async {
     print('[DEBUG] BroadcasterController: Starting initialize()...');
     try {
@@ -79,6 +94,9 @@ class BroadcasterController {
     try {
       print('[DEBUG] BroadcasterController: Starting goLive()...');
       _emit(_state.copyWith(status: BroadcasterStatus.goingLive, error: null));
+
+      // Request permissions before going live
+      await _requestPermissions();
 
       print('[DEBUG] BroadcasterController: Connecting Signaling...');
       _signaling = SignalingClient(Uri.parse(config.wsUrl));
