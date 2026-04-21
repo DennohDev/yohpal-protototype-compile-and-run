@@ -1,6 +1,5 @@
 # Security & Environment
 .env
-.env.*
 certs/*.key
 certs/*.crt
 certs/*.pem
