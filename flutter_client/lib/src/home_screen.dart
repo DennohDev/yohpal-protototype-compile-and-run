@@ -16,7 +16,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _roomCodeController = TextEditingController(text: 'room1');
   final _tokenController = TextEditingController(); // Optional JWT
-  final _serverController = TextEditingController(text: 'ws://localhost:3001');
+  final _serverController = TextEditingController(text: 'wss://192.168.1.10:9443/ws');
 
   void _showSettings() {
     showModalBottomSheet(
